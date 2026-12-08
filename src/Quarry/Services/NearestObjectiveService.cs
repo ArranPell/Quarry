@@ -4,6 +4,7 @@ using Quarry.Models.Markers;
 using Quarry.WikiData.Achievement;
 using Blish_HUD;
 using Microsoft.Xna.Framework;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -23,6 +24,13 @@ namespace Quarry.Services
         private readonly ICurrentMapService currentMapService;
         private readonly Logger logger;
 
+        // What's left on a map doesn't depend on where you stand, but the distance refresh asks 4x a
+        // second from both the Target List and the guide. Cached briefly, and dropped outright on any
+        // progress, map or pack change; the TTL covers sources with no event (wiki sector lookups).
+        private static readonly TimeSpan RemainingCacheTtl = TimeSpan.FromSeconds(1);
+        private readonly object remainingCacheSync = new object();
+        private readonly Dictionary<(int AchievementId, int MapId), (List<AchievementObjective> Objectives, DateTime At)> remainingCache = new Dictionary<(int, int), (List<AchievementObjective>, DateTime)>();
+
         public NearestObjectiveService(IMarkerPackIndexService markerPackIndexService, IAchievementService achievementService, IBitAlignmentService bitAlignmentService, IWikiLocationService wikiLocationService, ICurrentMapService currentMapService, Logger logger)
         {
             this.currentMapService = currentMapService;
@@ -30,6 +38,10 @@ namespace Quarry.Services
             this.markerPackIndexService = markerPackIndexService;
             this.achievementService = achievementService;
             this.bitAlignmentService = bitAlignmentService;
+
+            this.achievementService.PlayerAchievementsLoaded += this.ClearRemainingCache;
+            this.markerPackIndexService.Changed += this.ClearRemainingCache;
+            this.currentMapService.Changed += this.ClearRemainingCache;
             this.wikiLocationService = wikiLocationService;
         }
 
@@ -104,7 +116,8 @@ namespace Quarry.Services
                 result.Add(nearestUntagged);
             }
 
-            return result.OrderBy(r => r.DistanceMetres).ToList();
+            result.Sort((a, b) => a.DistanceMetres.CompareTo(b.DistanceMetres));
+            return result;
         }
 
         // Phase 26. Lives here rather than in a service of its own because it answers the same question
@@ -282,7 +295,39 @@ namespace Quarry.Services
         // "nearest" thing left in an area you have already cleared -- found in the load-test, where an
         // untagged pack's trail sent the player back over finished ground while tagged objectives showed
         // what remained elsewhere on the map.
+        private void ClearRemainingCache()
+        {
+            lock (this.remainingCacheSync)
+            {
+                this.remainingCache.Clear();
+            }
+        }
+
+        // Callers only read the returned list; it is shared through the cache.
         private List<AchievementObjective> RemainingOnMap(AchievementRoute route, int achievementId, int mapId)
+        {
+            var key = (achievementId, mapId);
+            var now = DateTime.UtcNow;
+
+            lock (this.remainingCacheSync)
+            {
+                if (this.remainingCache.TryGetValue(key, out var cached) && now - cached.At < RemainingCacheTtl)
+                {
+                    return cached.Objectives;
+                }
+            }
+
+            var computed = this.ComputeRemainingOnMap(route, achievementId, mapId);
+
+            lock (this.remainingCacheSync)
+            {
+                this.remainingCache[key] = (computed, now);
+            }
+
+            return computed;
+        }
+
+        private List<AchievementObjective> ComputeRemainingOnMap(AchievementRoute route, int achievementId, int mapId)
         {
             // A finished achievement has nothing left anywhere, and must never fall through to the
             // untagged fallback below -- doing so made a completed collection keep a live "Next: … 7 m"
