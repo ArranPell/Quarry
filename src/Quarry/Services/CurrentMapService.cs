@@ -236,6 +236,15 @@ namespace Quarry.Services
         {
             this.MapId = mapId;
 
+            // Mumble reports map 0 at character select and before the game is in a map. /v2/maps/0 is a
+            // 404 every time, so skip the request (and its stack-traced Warn) and report "no map".
+            if (mapId <= 0)
+            {
+                this.MapName = null;
+                this.Changed?.Invoke();
+                return;
+            }
+
             if (!this.mapCache.TryGetValue(mapId, out var cachedMap))
             {
                 string mapName;
