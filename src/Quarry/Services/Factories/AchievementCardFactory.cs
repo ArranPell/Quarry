@@ -1,3 +1,4 @@
+using Quarry.Services;
 using Blish_HUD;
 using Quarry.Interfaces;
 using Quarry.Models;
@@ -6,22 +7,24 @@ using Quarry.WikiData.Achievement;
 
 namespace Quarry.Services.Factories
 {
-    public class AchievementCardFactory : IAchievementCardFactory
+    // Phase 40. Replaces IAchievementListItemFactory -- deleted in Phase 44 along with
+    // AchievementListItem/AchievementButton, the View/DetailsButton path this supersedes.
+    public class AchievementCardFactory
     {
-        private readonly IAchievementTrackerService achievementTrackerService;
-        private readonly IAchievementService achievementService;
-        private readonly ITextureService textureService;
-        private readonly IHuntService huntService;
-        private readonly INearestObjectiveService nearestObjectiveService;
-        private readonly ICurrentMapService currentMapService;
+        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly AchievementService achievementService;
+        private readonly TextureService textureService;
+        private readonly HuntService huntService;
+        private readonly NearestObjectiveService nearestObjectiveService;
+        private readonly CurrentMapService currentMapService;
 
         public AchievementCardFactory(
-            IAchievementTrackerService achievementTrackerService,
-            IAchievementService achievementService,
-            ITextureService textureService,
-            IHuntService huntService,
-            INearestObjectiveService nearestObjectiveService,
-            ICurrentMapService currentMapService)
+            AchievementTrackerService achievementTrackerService,
+            AchievementService achievementService,
+            TextureService textureService,
+            HuntService huntService,
+            NearestObjectiveService nearestObjectiveService,
+            CurrentMapService currentMapService)
         {
             this.achievementTrackerService = achievementTrackerService;
             this.achievementService = achievementService;

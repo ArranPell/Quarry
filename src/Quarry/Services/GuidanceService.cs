@@ -1,7 +1,6 @@
 using Blish_HUD;
 using Blish_HUD.Controls;
 using Microsoft.Xna.Framework;
-using Quarry.Interfaces;
 using Quarry.Models;
 using System;
 using System.Collections.Generic;
@@ -9,7 +8,10 @@ using System.Linq;
 
 namespace Quarry.Services
 {
-    public class GuidanceService : IGuidanceService, IDisposable
+    // What the player is being guided to right now: a focused achievement (optionally one step of it),
+    // or failing that the nearest remaining objective across the Target List. Shared by the Target List
+    // strip, the Inspector and the on-screen arrow so they all agree.
+    public class GuidanceService : IDisposable
     {
         // 4Hz while moving; every 2s when standing still (progress, pack or map data can still change).
         private const double RefreshSeconds = 0.25;
@@ -19,10 +21,10 @@ namespace Quarry.Services
         // approximate and the API takes minutes to confirm a step anyway.
         private const float ArrivalMetres = 8f;
 
-        private readonly INearestObjectiveService nearestObjectiveService;
-        private readonly IAchievementTrackerService achievementTrackerService;
-        private readonly IAchievementService achievementService;
-        private readonly ICurrentMapService currentMapService;
+        private readonly NearestObjectiveService nearestObjectiveService;
+        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly AchievementService achievementService;
+        private readonly CurrentMapService currentMapService;
         private readonly Logger logger;
 
         private double refreshTimer;
@@ -30,7 +32,7 @@ namespace Quarry.Services
         private Vector3 lastPosition;
         private volatile bool invalidated = true;
 
-        public GuidanceService(INearestObjectiveService nearestObjectiveService, IAchievementTrackerService achievementTrackerService, IAchievementService achievementService, ICurrentMapService currentMapService, Logger logger)
+        public GuidanceService(NearestObjectiveService nearestObjectiveService, AchievementTrackerService achievementTrackerService, AchievementService achievementService, CurrentMapService currentMapService, Logger logger)
         {
             this.nearestObjectiveService = nearestObjectiveService;
             this.achievementTrackerService = achievementTrackerService;
@@ -49,8 +51,10 @@ namespace Quarry.Services
 
         public int? FocusBit { get; private set; }
 
+        // Null when nothing tracked (or focused) has anything left on this map.
         public GuideTarget Current { get; private set; }
 
+        // Raised on the main thread whenever Current or the focus changes.
         public event Action Changed;
 
         public void Focus(int achievementId, int? bit = null)
@@ -67,6 +71,7 @@ namespace Quarry.Services
             this.Invalidate();
         }
 
+        // Steps the focus through tracked achievements that have something on this map, then off.
         public void FocusNext()
         {
             var mapId = this.currentMapService.MapId;
@@ -99,6 +104,7 @@ namespace Quarry.Services
             this.Focus(candidates[index + 1]);
         }
 
+        // Ticks the step you've arrived at as done (manual tick, until the API confirms it).
         public void TickArrived()
         {
             var current = this.Current;

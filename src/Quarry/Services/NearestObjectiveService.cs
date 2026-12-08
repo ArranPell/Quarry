@@ -1,5 +1,4 @@
-﻿using Quarry.Interfaces;
-using Quarry.Models;
+﻿using Quarry.Models;
 using Quarry.Models.Markers;
 using Quarry.WikiData.Achievement;
 using Blish_HUD;
@@ -12,16 +11,16 @@ namespace Quarry.Services
 {
     // Phase 17: "what's left, nearest first, and the waypoint to take" for one tracked achievement on the
     // current map. No cache -- one route's objectives is a few hundred points at most, cheap to walk.
-    public class NearestObjectiveService : INearestObjectiveService
+    public class NearestObjectiveService
     {
         // How much closer a waypoint has to land you before it's worth suggesting at all.
         private const float WaypointWorthTakingMarginMetres = 150f;
 
-        private readonly IMarkerPackIndexService markerPackIndexService;
-        private readonly IAchievementService achievementService;
-        private readonly IBitAlignmentService bitAlignmentService;
-        private readonly IWikiLocationService wikiLocationService;
-        private readonly ICurrentMapService currentMapService;
+        private readonly MarkerPackIndexService markerPackIndexService;
+        private readonly AchievementService achievementService;
+        private readonly BitAlignmentService bitAlignmentService;
+        private readonly WikiLocationService wikiLocationService;
+        private readonly CurrentMapService currentMapService;
         private readonly Logger logger;
 
         // What's left on a map doesn't depend on where you stand, but the distance refresh asks 4x a
@@ -31,7 +30,7 @@ namespace Quarry.Services
         private readonly object remainingCacheSync = new object();
         private readonly Dictionary<(int AchievementId, int MapId), (List<AchievementObjective> Objectives, DateTime At)> remainingCache = new Dictionary<(int, int), (List<AchievementObjective>, DateTime)>();
 
-        public NearestObjectiveService(IMarkerPackIndexService markerPackIndexService, IAchievementService achievementService, IBitAlignmentService bitAlignmentService, IWikiLocationService wikiLocationService, ICurrentMapService currentMapService, Logger logger)
+        public NearestObjectiveService(MarkerPackIndexService markerPackIndexService, AchievementService achievementService, BitAlignmentService bitAlignmentService, WikiLocationService wikiLocationService, CurrentMapService currentMapService, Logger logger)
         {
             this.currentMapService = currentMapService;
             this.logger = logger;
@@ -45,6 +44,9 @@ namespace Quarry.Services
             this.wikiLocationService = wikiLocationService;
         }
 
+        // Distinct-bit remaining objectives for achievementId's route on mapId, nearest first. Empty when
+        // the achievement has no route, has no objectives on this map, or nothing remains here. Computed
+        // on demand -- no cache, cheap for one route's few hundred points.
         public IReadOnlyList<RemainingObjective> GetRemaining(int achievementId, int mapId, Vector3 player)
         {
             // No pack route is no longer the end of the story -- Phase 28's wiki coordinates can cover an

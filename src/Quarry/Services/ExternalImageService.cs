@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class ExternalImageService : IExternalImageService, IDisposable
+    public class ExternalImageService : IDisposable
     {
         private readonly GraphicsService graphicsService;
         private readonly Logger logger;

@@ -28,10 +28,10 @@ namespace Quarry.UserInterface.Controls
         private const int PipGap = 2;
         private const int MaxDiscretePips = 40;
 
-        private readonly IAchievementTrackerService achievementTrackerService;
-        private readonly IAchievementService achievementService;
-        private readonly ITextureService textureService;
-        private readonly IHuntService huntService;
+        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly AchievementService achievementService;
+        private readonly TextureService textureService;
+        private readonly HuntService huntService;
         private readonly AchievementTableEntry achievement;
         private readonly GuidanceInfo guidance;
         private readonly IHereCardActions hereCardActions;
@@ -52,12 +52,12 @@ namespace Quarry.UserInterface.Controls
 
         public AchievementCard(
             AchievementTableEntry achievement,
-            IAchievementTrackerService achievementTrackerService,
-            IAchievementService achievementService,
-            ITextureService textureService,
-            IHuntService huntService,
-            INearestObjectiveService nearestObjectiveService,
-            ICurrentMapService currentMapService,
+            AchievementTrackerService achievementTrackerService,
+            AchievementService achievementService,
+            TextureService textureService,
+            HuntService huntService,
+            NearestObjectiveService nearestObjectiveService,
+            CurrentMapService currentMapService,
             string icon,
             GuidanceInfo guidance,
             IHereCardActions hereCardActions,
@@ -76,7 +76,7 @@ namespace Quarry.UserInterface.Controls
             this.isComplete = this.achievementService.HasFinishedAchievement(achievement.Id);
 
             // Computed once, at construction -- the same convention AchievementProgress.Get's callers
-            // already use for the progress numbers. One INearestObjectiveService lookup per card; Here
+            // already use for the progress numbers. One NearestObjectiveService lookup per card; Here
             // already rebuilds every card wholesale on any state change that could move this number.
             IReadOnlyList<RemainingObjective> nearest = System.Array.Empty<RemainingObjective>();
 

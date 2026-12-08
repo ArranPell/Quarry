@@ -1,7 +1,6 @@
 ﻿using Blish_HUD;
 using Blish_HUD.Modules.Managers;
 using Blish_HUD.Settings;
-using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.Services.Factories;
 using System.Threading;
@@ -18,53 +17,53 @@ namespace Quarry.Services
         private readonly Logger logger;
         private readonly GraphicsService graphicsService;
 
-        public IAchievementTrackerService AchievementTrackerService { get; set; }
+        public AchievementTrackerService AchievementTrackerService { get; set; }
 
-        public IAchievementCardFactory AchievementCardFactory { get; set; }
+        public AchievementCardFactory AchievementCardFactory { get; set; }
 
-        public IAchievementItemOverviewFactory AchievementItemOverviewFactory { get; set; }
+        public AchievementItemOverviewFactory AchievementItemOverviewFactory { get; set; }
 
-        public IAchievementService AchievementService { get; set; }
+        public AchievementService AchievementService { get; set; }
 
-        public ITextureService TextureService { get; set; }
+        public TextureService TextureService { get; set; }
 
-        public IPersistenceService PersistenceService { get; private set; }
+        public PersistenceService PersistenceService { get; private set; }
         
         // Phase 48: replaces SubPageInformationWindowManager -- the embedded derived_subpages.json
         // instead of the 70 MB subPages.json download.
-        public IWikiSubpageDataService WikiSubpageDataService { get; set; }
+        public WikiSubpageDataService WikiSubpageDataService { get; set; }
 
         // Phase 45. Reached from the Target List's row click (ShowAchievement) and from Module.Update /
         // Unload.
-        public IInspectorWindowManager InspectorWindowManager { get; set; }
+        public InspectorWindowManager InspectorWindowManager { get; set; }
 
-        public IFormattedLabelHtmlService FormattedLabelHtmlService { get; set; }
+        public FormattedLabelHtmlService FormattedLabelHtmlService { get; set; }
 
-        public IExternalImageService ExternalImageService { get; set; }
+        public ExternalImageService ExternalImageService { get; set; }
 
-        public ICurrentMapService CurrentMapService { get; set; }
+        public CurrentMapService CurrentMapService { get; set; }
 
-        public IHereService HereService { get; set; }
+        public HereService HereService { get; set; }
 
-        public IHereExclusionService HereExclusionService { get; private set; }
+        public HereExclusionService HereExclusionService { get; private set; }
 
         // Phase 33a: the Here list's cap, read by HereView and Module's toast path. Default 10 --
         // the product rule's cap stays the default.
         public SettingEntry<int> HereCap { get; private set; }
 
-        public IPathingBridge PathingBridge { get; private set; }
+        public PathingBridge PathingBridge { get; private set; }
 
-        public IHuntService HuntService { get; private set; }
+        public HuntService HuntService { get; private set; }
 
-        public ISessionSummaryService SessionSummaryService { get; set; }
+        public SessionSummaryService SessionSummaryService { get; set; }
 
-        public IBitAlignmentService BitAlignmentService { get; private set; }
+        public BitAlignmentService BitAlignmentService { get; private set; }
 
-        public IMarkerPackIndexService MarkerPackIndexService { get; private set; }
+        public MarkerPackIndexService MarkerPackIndexService { get; private set; }
 
-        public INearestObjectiveService NearestObjectiveService { get; private set; }
+        public NearestObjectiveService NearestObjectiveService { get; private set; }
 
-        public IWikiLocationService WikiLocationService { get; private set; }
+        public WikiLocationService WikiLocationService { get; private set; }
 
         public GuidanceService GuidanceService { get; private set; }
 

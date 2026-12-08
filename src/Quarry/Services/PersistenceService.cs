@@ -1,7 +1,6 @@
 ﻿using Blish_HUD;
 using Blish_HUD.Controls;
 using Blish_HUD.Modules.Managers;
-using Quarry.Interfaces;
 using Quarry.Models.Persistence;
 using System;
 using System.Collections.Generic;
@@ -11,15 +10,15 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class PersistenceService : IPersistenceService
+    public class PersistenceService
     {
         private const string SAVE_FILE_NAME = "persistanceStorage.json";
         private readonly DirectoriesManager directoriesManager;
         private readonly AchievementTrackerService achievementTrackerService;
         private readonly Logger logger;
         private readonly AchievementService achievementService;
-        private readonly IHuntService huntService;
-        private readonly IHereExclusionService hereExclusionService;
+        private readonly HuntService huntService;
+        private readonly HereExclusionService hereExclusionService;
         private Storage storage;
         private Task autoSaveTask;
         private CancellationTokenSource autoSaveCancellationTokenSource;
@@ -35,8 +34,8 @@ namespace Quarry.Services
             AchievementTrackerService achievementTrackerService,
             Logger logger,
             AchievementService achievementService,
-            IHuntService huntService,
-            IHereExclusionService hereExclusionService,
+            HuntService huntService,
+            HereExclusionService hereExclusionService,
             Blish_HUD.Settings.SettingEntry<bool> autoSave)
         {
             this.directoriesManager = directoriesManager;

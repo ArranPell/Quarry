@@ -1,5 +1,4 @@
 ﻿using Blish_HUD;
-using Quarry.Interfaces;
 using Quarry.Models;
 using System;
 using System.Collections.Generic;
@@ -9,11 +8,11 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class SessionSummaryService : ISessionSummaryService
+    public class SessionSummaryService
     {
-        private readonly IAchievementService achievementService;
-        private readonly IBitAlignmentService bitAlignmentService;
-        private readonly IAchievementTrackerService achievementTrackerService;
+        private readonly AchievementService achievementService;
+        private readonly BitAlignmentService bitAlignmentService;
+        private readonly AchievementTrackerService achievementTrackerService;
         private readonly Logger logger;
 
         // Accumulated across every poll for the session, not just the immediately-previous one: a poll
@@ -34,13 +33,17 @@ namespace Quarry.Services
 
         public event Action Changed;
 
+        // Fires once per achievement id the moment it's found Done -- a freshly-finished achievement, or
+        // one that was already Done and tracked at session start (swept on the first real load so a stale
+        // tracked set cleans itself). Always raised on a background thread -- marshal before touching
+        // controls or AchievementTrackerService.
         public event Action<int> AchievementCompleted;
 
         // Separate from everSeenDoneIds: that one governs session stats (so AP isn't double counted),
         // this one only stops the "Done:" toast repeating for something already dealt with.
         private readonly HashSet<int> completionFiredIds = new HashSet<int>();
 
-        public SessionSummaryService(IAchievementService achievementService, IBitAlignmentService bitAlignmentService, IAchievementTrackerService achievementTrackerService, Logger logger)
+        public SessionSummaryService(AchievementService achievementService, BitAlignmentService bitAlignmentService, AchievementTrackerService achievementTrackerService, Logger logger)
         {
             this.achievementService = achievementService;
             this.bitAlignmentService = bitAlignmentService;
@@ -50,6 +53,7 @@ namespace Quarry.Services
             this.achievementService.PlayerAchievementsLoaded += this.OnPlayerAchievementsLoaded;
         }
 
+        /// <summary>Formats <see cref="Summary"/> as e.g. "This session: +15 AP · 2 completed · 7 steps", omitting zero parts. Null when everything is zero.</summary>
         public string GetSummaryLine()
         {
             var parts = new List<string>();

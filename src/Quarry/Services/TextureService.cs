@@ -11,7 +11,7 @@ using Quarry.Interfaces;
 
 namespace Quarry.Services
 {
-    public class TextureService : ITextureService, IDisposable
+    public class TextureService : IDisposable
     {
         private readonly ConcurrentDictionary<string, AsyncTexture2D> textures;
         private readonly ConcurrentDictionary<string, AsyncTexture2D> refTextures;

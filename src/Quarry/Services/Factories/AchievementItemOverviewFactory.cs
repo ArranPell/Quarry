@@ -1,4 +1,4 @@
-﻿using Quarry.Interfaces;
+﻿using Quarry.Services;
 using Quarry.WikiData.Achievement;
 using Quarry.UserInterface.Views;
 using Gw2Sharp.WebApi.V2.Models;
@@ -6,13 +6,13 @@ using System.Collections.Generic;
 
 namespace Quarry.Services.Factories
 {
-    public class AchievementItemOverviewFactory : IAchievementItemOverviewFactory
+    public class AchievementItemOverviewFactory
     {
-        private readonly IAchievementCardFactory achievementCardFactory;
-        private readonly IAchievementService achievementService;
-        private readonly IBitAlignmentService bitAlignmentService;
+        private readonly AchievementCardFactory achievementCardFactory;
+        private readonly AchievementService achievementService;
+        private readonly BitAlignmentService bitAlignmentService;
 
-        public AchievementItemOverviewFactory(IAchievementCardFactory achievementCardFactory, IAchievementService achievementService, IBitAlignmentService bitAlignmentService)
+        public AchievementItemOverviewFactory(AchievementCardFactory achievementCardFactory, AchievementService achievementService, BitAlignmentService bitAlignmentService)
         {
             this.achievementCardFactory = achievementCardFactory;
             this.achievementService = achievementService;

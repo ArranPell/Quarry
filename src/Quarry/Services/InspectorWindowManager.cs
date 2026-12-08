@@ -1,6 +1,5 @@
 using Blish_HUD;
 using Blish_HUD.Modules.Managers;
-using Quarry.Interfaces;
 using Quarry.UserInterface.Windows;
 using Quarry.WikiData.Achievement;
 using Microsoft.Xna.Framework;
@@ -11,20 +10,20 @@ namespace Quarry.Services
 {
     // Phase 45. Owns one "default" (unpinned) InspectorWindow, reused by replacing its content on every
     // Show* call -- a pinned copy stops being the default and lives on its own, closed the normal way.
-    public class InspectorWindowManager : IInspectorWindowManager
+    public class InspectorWindowManager
     {
         private readonly GraphicsService graphicsService;
         private readonly ContentsManager contentsManager;
-        private readonly IAchievementService achievementService;
-        private readonly IWikiSubpageDataService wikiSubpageDataService;
-        private readonly IBitAlignmentService bitAlignmentService;
-        private readonly IHuntService huntService;
-        private readonly INearestObjectiveService nearestObjectiveService;
-        private readonly ICurrentMapService currentMapService;
-        private readonly IFormattedLabelHtmlService formattedLabelHtmlService;
-        private readonly IExternalImageService externalImageService;
-        private readonly IAchievementTrackerService achievementTrackerService;
-        private readonly IGuidanceService guidanceService;
+        private readonly AchievementService achievementService;
+        private readonly WikiSubpageDataService wikiSubpageDataService;
+        private readonly BitAlignmentService bitAlignmentService;
+        private readonly HuntService huntService;
+        private readonly NearestObjectiveService nearestObjectiveService;
+        private readonly CurrentMapService currentMapService;
+        private readonly FormattedLabelHtmlService formattedLabelHtmlService;
+        private readonly ExternalImageService externalImageService;
+        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly GuidanceService guidanceService;
         private readonly List<InspectorWindow> pinnedWindows = new List<InspectorWindow>();
 
         // ArranPell, 2026-09-13: windows Update() hid for the world-map-open rule, not by the user closing
@@ -37,16 +36,16 @@ namespace Quarry.Services
         public InspectorWindowManager(
             GraphicsService graphicsService,
             ContentsManager contentsManager,
-            IAchievementService achievementService,
-            IWikiSubpageDataService wikiSubpageDataService,
-            IBitAlignmentService bitAlignmentService,
-            IHuntService huntService,
-            INearestObjectiveService nearestObjectiveService,
-            ICurrentMapService currentMapService,
-            IFormattedLabelHtmlService formattedLabelHtmlService,
-            IExternalImageService externalImageService,
-            IAchievementTrackerService achievementTrackerService,
-            IGuidanceService guidanceService)
+            AchievementService achievementService,
+            WikiSubpageDataService wikiSubpageDataService,
+            BitAlignmentService bitAlignmentService,
+            HuntService huntService,
+            NearestObjectiveService nearestObjectiveService,
+            CurrentMapService currentMapService,
+            FormattedLabelHtmlService formattedLabelHtmlService,
+            ExternalImageService externalImageService,
+            AchievementTrackerService achievementTrackerService,
+            GuidanceService guidanceService)
         {
             this.guidanceService = guidanceService;
             this.graphicsService = graphicsService;
@@ -62,6 +61,8 @@ namespace Quarry.Services
             this.achievementTrackerService = achievementTrackerService;
         }
 
+        // Opens (or replaces the content of) the default Inspector on the achievement view. A pinned
+        // Inspector is untouched -- this always targets the one live "default" instance.
         public void ShowAchievement(AchievementTableEntry achievement)
         {
             var window = this.GetOrCreateDefaultWindow();
@@ -69,6 +70,8 @@ namespace Quarry.Services
             window.Show();
         }
 
+        // Called by an InspectorWindow's own pin toggle: it stops being the default (so the next Show*
+        // opens a fresh one) and keeps living until closed on its own.
         public void NotifyPinned(InspectorWindow window)
         {
             this.pinnedWindows.Add(window);

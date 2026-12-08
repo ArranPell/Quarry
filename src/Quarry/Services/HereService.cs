@@ -1,7 +1,6 @@
 ﻿using Blish_HUD;
 using Blish_HUD.Modules.Managers;
 using Blish_HUD.Settings;
-using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.WikiData.Achievement;
 using Gw2Sharp.WebApi.V2.Models;
@@ -15,20 +14,20 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class HereService : IHereService
+    public class HereService
     {
         // Keep in sync with Get-Gw2NearlyDone.ps1 in the parent project.
         private static readonly string[] ExcludedGroupNames = { "World vs. World", "Player vs. Player" };
         private const string ExcludedCategoryName = "Slayer";
         private const string LivingWorldMapCategoriesFileName = "here_map_categories.json";
 
-        private readonly IAchievementService achievementService;
-        private readonly ICurrentMapService currentMapService;
+        private readonly AchievementService achievementService;
+        private readonly CurrentMapService currentMapService;
         private readonly Gw2ApiManager gw2ApiManager;
-        private readonly IBitAlignmentService bitAlignmentService;
-        private readonly IMarkerPackIndexService markerPackIndexService;
-        private readonly INearestObjectiveService nearestObjectiveService;
-        private readonly IHereExclusionService hereExclusionService;
+        private readonly BitAlignmentService bitAlignmentService;
+        private readonly MarkerPackIndexService markerPackIndexService;
+        private readonly NearestObjectiveService nearestObjectiveService;
+        private readonly HereExclusionService hereExclusionService;
         private readonly SettingEntry<HereGuidanceFilter> guidanceFilter;
         private readonly Logger logger;
         private readonly ContentsManager contentsManager;
@@ -59,9 +58,14 @@ namespace Quarry.Services
         private static readonly TimeSpan InvalidateNotifyDelay = TimeSpan.FromMilliseconds(400);
         private int notifySequence;
 
+        // Phase 56 (review item 11): raised, coalesced and on a background thread, when the candidate
+        // results may have changed for a reason the views don't already watch themselves -- a
+        // player-achievements poll or manual tick, the API groups/categories arriving, a row->bit
+        // alignment landing, the marker-pack index finishing. Map changes and hide/snooze are not in
+        // here: every view subscribes to those directly. Marshal before touching controls.
         public event Action CandidatesInvalidated;
 
-        public HereService(IAchievementService achievementService, ICurrentMapService currentMapService, Gw2ApiManager gw2ApiManager, IBitAlignmentService bitAlignmentService, IMarkerPackIndexService markerPackIndexService, INearestObjectiveService nearestObjectiveService, IHereExclusionService hereExclusionService, SettingEntry<HereGuidanceFilter> guidanceFilter, Logger logger, ContentsManager contentsManager)
+        public HereService(AchievementService achievementService, CurrentMapService currentMapService, Gw2ApiManager gw2ApiManager, BitAlignmentService bitAlignmentService, MarkerPackIndexService markerPackIndexService, NearestObjectiveService nearestObjectiveService, HereExclusionService hereExclusionService, SettingEntry<HereGuidanceFilter> guidanceFilter, Logger logger, ContentsManager contentsManager)
         {
             this.achievementService = achievementService;
             this.currentMapService = currentMapService;
@@ -263,6 +267,8 @@ namespace Quarry.Services
             return result.OrderBy(c => c.Achievement.Name).Take(max).ToList();
         }
 
+        // Phase 33b: closest-to-done across the whole account, not map-bound. Same exclusions and
+        // hide rules as the map list, same cap, no guidance badge.
         public Task<IReadOnlyList<HereCandidate>> GetNearlyDoneAnywhereAsync(int max, CancellationToken cancellationToken = default)
         {
             lock (this.anywhereCacheLock)

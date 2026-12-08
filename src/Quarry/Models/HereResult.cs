@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Quarry.Services;
+using System;
 using System.Collections.Generic;
 
 namespace Quarry.Models
@@ -30,7 +31,7 @@ namespace Quarry.Models
 
         // Phase 31: how many of *this map's* candidates were withheld because they're hidden or snoozed.
         // Feeds the header ("... 2 hidden") -- the product rule says say what was withheld rather than
-        // just showing less. The cards themselves come from IHereService.GetHiddenAsync instead, which is
+        // just showing less. The cards themselves come from HereService.GetHiddenAsync instead, which is
         // account-wide: the load-test found that a map-scoped hidden list left something hidden from the
         // Anywhere block with no way to ever reach it again.
         public int HiddenCount { get; set; }

@@ -2,7 +2,6 @@
 using Blish_HUD.Controls;
 using Blish_HUD.Modules.Managers;
 using Blish_HUD.Settings;
-using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.Services;
 using UiStyle = Quarry.UserInterface.UiStyle;
@@ -49,21 +48,21 @@ namespace Quarry.UserInterface.Windows
         private static readonly Point ConstructRect = new Point(350, 600);
 
         private readonly ContentsManager contentsManager;
-        private readonly IAchievementTrackerService achievementTrackerService;
-        private readonly IAchievementService achievementService;
-        private readonly IInspectorWindowManager inspectorWindowManager;
-        private readonly IHuntService huntService;
-        private readonly IPersistenceService persistenceService;
-        private readonly ISessionSummaryService sessionSummaryService;
-        private readonly INearestObjectiveService nearestObjectiveService;
-        private readonly IMarkerPackIndexService markerPackIndexService;
-        private readonly ICurrentMapService currentMapService;
-        private readonly IHereService hereService;
-        private readonly IHereExclusionService hereExclusionService;
+        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly AchievementService achievementService;
+        private readonly InspectorWindowManager inspectorWindowManager;
+        private readonly HuntService huntService;
+        private readonly PersistenceService persistenceService;
+        private readonly SessionSummaryService sessionSummaryService;
+        private readonly NearestObjectiveService nearestObjectiveService;
+        private readonly MarkerPackIndexService markerPackIndexService;
+        private readonly CurrentMapService currentMapService;
+        private readonly HereService hereService;
+        private readonly HereExclusionService hereExclusionService;
         private readonly SettingEntry<int> hereCap;
         private readonly Logger logger;
         private readonly Action openOverview;
-        private readonly IGuidanceService guidanceService;
+        private readonly GuidanceService guidanceService;
         private readonly Dictionary<int, Quarry.UserInterface.Controls.BearingArrow> rowArrowsById = new Dictionary<int, Quarry.UserInterface.Controls.BearingArrow>();
         private const int RowArrowSize = 14;
         private readonly Texture2D texture;
@@ -100,21 +99,21 @@ namespace Quarry.UserInterface.Windows
 
         public AchievementTrackWindow(
             ContentsManager contentsManager,
-            IAchievementTrackerService achievementTrackerService,
-            IAchievementService achievementService,
-            IInspectorWindowManager inspectorWindowManager,
-            IHuntService huntService,
-            IPersistenceService persistenceService,
-            ISessionSummaryService sessionSummaryService,
-            INearestObjectiveService nearestObjectiveService,
-            IMarkerPackIndexService markerPackIndexService,
-            ICurrentMapService currentMapService,
-            IHereService hereService,
-            IHereExclusionService hereExclusionService,
+            AchievementTrackerService achievementTrackerService,
+            AchievementService achievementService,
+            InspectorWindowManager inspectorWindowManager,
+            HuntService huntService,
+            PersistenceService persistenceService,
+            SessionSummaryService sessionSummaryService,
+            NearestObjectiveService nearestObjectiveService,
+            MarkerPackIndexService markerPackIndexService,
+            CurrentMapService currentMapService,
+            HereService hereService,
+            HereExclusionService hereExclusionService,
             SettingEntry<int> hereCap,
             Logger logger,
             Action openOverview,
-            IGuidanceService guidanceService)
+            GuidanceService guidanceService)
         {
             this.guidanceService = guidanceService;
             this.guidanceService.Changed += this.GuidanceService_Changed;
@@ -611,10 +610,8 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
-        // No bearing arrow: RemainingObjective carries a distance but no world position to compute one
-        // from, and adding one is a NearestObjectiveService change, which Batch F rules out (same
-        // limitation as the Inspector's place line, Phase 45). Returns the top remaining objective (or
-        // null) so RefreshNearestObjectives can track the account-wide nearest without a second lookup.
+        // Returns the top remaining objective (or null) so RefreshNearestObjectives can track the
+        // account-wide nearest without a second lookup.
         private RemainingObjective RefreshNearestForAchievement(int achievementId)
         {
             if (!this.rowControlsById.TryGetValue(achievementId, out var rowControls))

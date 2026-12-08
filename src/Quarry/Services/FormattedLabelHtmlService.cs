@@ -1,6 +1,5 @@
 ﻿using Blish_HUD.Controls;
 using Blish_HUD.Modules.Managers;
-using Quarry.Interfaces;
 using HtmlAgilityPack;
 using System;
 using System.Collections.Generic;
@@ -8,7 +7,7 @@ using System.Linq;
 
 namespace Quarry.Services
 {
-    public class FormattedLabelHtmlService : IFormattedLabelHtmlService
+    public class FormattedLabelHtmlService
     {
         // Ported from the wiki's own client-side chat-link encoder (the script embedded next to a
         // "gamelink" placeholder span -- see the span-handling branch below). data-type/data-id are real
@@ -26,10 +25,10 @@ namespace Quarry.Services
             ["outfit"] = 11,
         };
 
-        private readonly IExternalImageService externalImageService;
+        private readonly ExternalImageService externalImageService;
         private readonly ContentsManager contentsManager;
 
-        public FormattedLabelHtmlService(ContentsManager contentsManager, IExternalImageService externalImageService)
+        public FormattedLabelHtmlService(ContentsManager contentsManager, ExternalImageService externalImageService)
         {
             this.contentsManager = contentsManager;
             this.externalImageService = externalImageService;

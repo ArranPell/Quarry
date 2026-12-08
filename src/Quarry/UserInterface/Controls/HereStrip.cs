@@ -3,7 +3,6 @@ using Blish_HUD.Controls;
 using Blish_HUD.Settings;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.Services;
 using System;
@@ -26,11 +25,11 @@ namespace Quarry.UserInterface.Controls
         // ArranPell, 2026-09-14, after the Phase 35 load-test: the "+" read as too tiny at 16px/SectionFont.
         private const int AddButtonWidth = 22;
 
-        private readonly IAchievementTrackerService achievementTrackerService;
-        private readonly IInspectorWindowManager inspectorWindowManager;
-        private readonly ICurrentMapService currentMapService;
-        private readonly IHereService hereService;
-        private readonly IHereExclusionService hereExclusionService;
+        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly InspectorWindowManager inspectorWindowManager;
+        private readonly CurrentMapService currentMapService;
+        private readonly HereService hereService;
+        private readonly HereExclusionService hereExclusionService;
         private readonly SettingEntry<int> hereCap;
         private readonly Logger logger;
         private readonly List<(Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name)> rows = new List<(Panel, Label, Label, Label, Label, ContextMenuStrip, string)>();
@@ -39,11 +38,11 @@ namespace Quarry.UserInterface.Controls
         private int requestSequence;
 
         public HereStrip(
-            IAchievementTrackerService achievementTrackerService,
-            IInspectorWindowManager inspectorWindowManager,
-            ICurrentMapService currentMapService,
-            IHereService hereService,
-            IHereExclusionService hereExclusionService,
+            AchievementTrackerService achievementTrackerService,
+            InspectorWindowManager inspectorWindowManager,
+            CurrentMapService currentMapService,
+            HereService hereService,
+            HereExclusionService hereExclusionService,
             SettingEntry<int> hereCap,
             Logger logger)
         {

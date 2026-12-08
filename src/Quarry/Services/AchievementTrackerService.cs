@@ -1,13 +1,12 @@
 ﻿using Blish_HUD;
 using Blish_HUD.Settings;
-using Quarry.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace Quarry.Services
 {
-    public class AchievementTrackerService : IAchievementTrackerService
+    public class AchievementTrackerService
     {
         private const int MaxTrackedAchievements = 15;
 
@@ -61,7 +60,7 @@ namespace Quarry.Services
             this.AchievementUntracked?.Invoke(achievement);
         }
 
-        public void Load(IPersistenceService persistenceService)
+        public void Load(PersistenceService persistenceService)
         {
             try
             {

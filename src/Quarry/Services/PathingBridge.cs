@@ -11,7 +11,7 @@ namespace Quarry.Services
     // Target chain (verified against docs/PATHING-PR.md and a local clone of the Pathing module's source):
     // PathingModule.PackInitiator -> .PackState -> .CategoryStates -> SetInactive(string, bool) /
     // GetNamespaceInactive(string). Nothing else in the module may reflect into Pathing.
-    public class PathingBridge : IPathingBridge
+    public class PathingBridge
     {
         private const string PathingNamespace = "bh.community.pathing";
 
