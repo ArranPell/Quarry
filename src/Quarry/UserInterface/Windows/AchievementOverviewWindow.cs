@@ -17,7 +17,7 @@ namespace Quarry.UserInterface.Windows
     {
         // Phase 42: now the resize *clamp*, not a one-time fixed size -- CanResize lets the user go past
         // either bound by hand, but a script/settings-file value can't push the window off a usable size.
-        private static readonly Point MinWindowSize = new Point(900, 680);
+        private static readonly Point MinWindowSize = new Point(900, 480);
         private static readonly Point MaxWindowSize = new Point(1200, 1100);
 
         // Slack left around the window so it can't open with its edges off-screen at Module's default
