@@ -95,7 +95,9 @@ namespace Quarry.Services
                 // The achievement panel lists these steps in the same row order -- prefixing the number
                 // (1-based, matching how the panel reads) is what actually lets you match "the step I
                 // just did" against the tooltip's list of similar-sounding remaining steps.
-                var name = rowDisplayName != null ? $"{row + 1}. {rowDisplayName}" : $"objective #{objective.Bit}";
+                var name = rowDisplayName == null ? $"objective #{objective.Bit}"
+                    : System.Text.RegularExpressions.Regex.IsMatch(rowDisplayName, $@"^{row + 1}\s*[.\-–:]") ? rowDisplayName // wiki already numbers it ("30 - ...")
+                    : $"{row + 1}. {rowDisplayName}";
 
                 nearestByBit[objective.Bit] = new RemainingObjective
                 {

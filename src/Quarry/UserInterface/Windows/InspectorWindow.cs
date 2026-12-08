@@ -885,7 +885,7 @@ namespace Quarry.UserInterface.Windows
 
             label.Text = unresolved
                 ? "step not identified — this wiki row couldn't be matched to an API step"
-                : $"Nearest: {target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}{target.HeightHint(here)}";
+                : $"{(target.GroundDistanceOnly ? "~" : string.Empty)}{target.DistanceMetres:F0} m{target.HeightHint(here)} · {target.Name}";
 
             UiStyle.ApplyShadow(label, target is null ? UiStyle.Rank : UiStyle.TextPrimary);
         }
