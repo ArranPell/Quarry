@@ -25,6 +25,8 @@ namespace Quarry.UserInterface.Views
         private readonly IDictionary<MenuItem, AchievementCategory> menuItemCategories;
         private Menu menu;
         private ViewContainer selectedMenuItemView;
+        private Container buildPanel;
+        private EventHandler<ResizedEventArgs> buildPanelResizedHandler;
 
         private Task delayTask;
         private CancellationTokenSource delayCancellationToken;
@@ -112,7 +114,21 @@ namespace Quarry.UserInterface.Views
 
             apiErrorLabel.Visible = false;
 
-            apiErrorLabel.Location = new Point(((this.selectedMenuItemView.Width - apiErrorLabel.Width) / 2) + this.selectedMenuItemView.Location.X, ((this.selectedMenuItemView.Height - apiErrorLabel.Height) / 2) + this.selectedMenuItemView.Location.Y);
+            // Sized once at build, these stayed put when the window was resized (menu scrollbar and
+            // card area stuck at the old size). Re-fit them to the panel on every resize.
+            void Layout()
+            {
+                var region = buildPanel.ContentRegion;
+                menuPanel.Height = Math.Max(region.Height - this.searchBar.Height - 10, 100);
+                this.menu.Width = menuPanel.ContentRegion.Width - scrollbarAllowance;
+                this.selectedMenuItemView.Size = new Point(Math.Max(region.Width - menuPanel.Width, 100), menuPanel.Height + this.searchBar.Height + 10);
+                apiErrorLabel.Location = new Point(((this.selectedMenuItemView.Width - apiErrorLabel.Width) / 2) + this.selectedMenuItemView.Location.X, ((this.selectedMenuItemView.Height - apiErrorLabel.Height) / 2) + this.selectedMenuItemView.Location.Y);
+            }
+
+            Layout();
+            this.buildPanelResizedHandler = (s, e) => Layout();
+            this.buildPanel = buildPanel;
+            buildPanel.Resized += this.buildPanelResizedHandler;
 
             if (this.achievementService.AchievementGroups is null || this.achievementService.AchievementCategories is null)
             {
@@ -150,6 +166,11 @@ namespace Quarry.UserInterface.Views
 
         protected override void Unload()
         {
+            if (this.buildPanel != null)
+            {
+                this.buildPanel.Resized -= this.buildPanelResizedHandler;
+            }
+
             if (this.apiAchievementsLoadedHandler != null)
             {
                 this.achievementService.ApiAchievementsLoaded -= this.apiAchievementsLoadedHandler;

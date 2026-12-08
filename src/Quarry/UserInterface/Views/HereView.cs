@@ -7,6 +7,7 @@ using Quarry.Models;
 using Quarry.UserInterface.Controls;
 using UiStyle = Quarry.UserInterface.UiStyle;
 using Microsoft.Xna.Framework;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -58,6 +59,8 @@ namespace Quarry.UserInterface.Views
         // recomputed on a track/untrack without re-running the candidates lookup.
         private IReadOnlyList<HereCandidate> lastCandidates = System.Array.Empty<HereCandidate>();
         private StandardButton trackTheseButton;
+        private StandardButton targetListButton;
+        private Container buildPanel;
         // Shown in the header for exactly one refresh after a "Track these" click.
         private string pendingTrackFeedback;
 
@@ -122,13 +125,12 @@ namespace Quarry.UserInterface.Views
 
             // ArranPell, 2026-09-13: one click from Here to the Target List, matching the Achievements tab's
             // own shortcut (renamed "Tracked window" -> "Target List" there too, same load-test).
-            var targetListButton = new StandardButton()
+            var targetListButton = this.targetListButton = new StandardButton()
             {
                 Parent = buildPanel,
                 Text = "Target List",
                 Width = 90,
                 Height = 26,
-                Location = new Point(buildPanel.ContentRegion.Width - 229, 2),
             };
 
             targetListButton.Click += (s, e) => this.openTargetList();
@@ -139,7 +141,6 @@ namespace Quarry.UserInterface.Views
                 Text = "Target these",
                 Width = 130,
                 Height = 26,
-                Location = new Point(buildPanel.ContentRegion.Width - 134, 2),
                 Visible = false,
             };
 
@@ -151,9 +152,14 @@ namespace Quarry.UserInterface.Views
                 Text = "Show hidden",
                 Width = 130,
                 Height = 20,
-                Location = new Point(buildPanel.ContentRegion.Width - 360, 6),
                 Visible = false,
             };
+
+            // Header controls are anchored to the right edge, so re-place them whenever the window is
+            // resized (they were placed once and fell off the edge of a narrower window).
+            this.buildPanel = buildPanel;
+            this.LayoutHeader();
+            buildPanel.Resized += this.BuildPanel_Resized;
 
             this.showHiddenCheckbox.CheckedChanged += this.ShowHiddenCheckbox_CheckedChanged;
 
@@ -173,8 +179,24 @@ namespace Quarry.UserInterface.Views
             this.StartLoadCandidates();
         }
 
+        private void BuildPanel_Resized(object sender, ResizedEventArgs e) => this.LayoutHeader();
+
+        private void LayoutHeader()
+        {
+            var width = this.buildPanel.ContentRegion.Width;
+            this.headerLabel.Width = Math.Max(width - HeaderControlsWidth, 100);
+            this.trackTheseButton.Location = new Point(width - 134, 2);
+            this.targetListButton.Location = new Point(width - 229, 2);
+            this.showHiddenCheckbox.Location = new Point(width - 360, 6);
+        }
+
         protected override void Unload()
         {
+            if (this.buildPanel != null)
+            {
+                this.buildPanel.Resized -= this.BuildPanel_Resized;
+            }
+
             this.currentMapService.Changed -= this.CurrentMapService_Changed;
             this.hereExclusionService.Changed -= this.HereExclusionService_Changed;
             this.hereService.CandidatesInvalidated -= this.HereService_CandidatesInvalidated;
