@@ -47,6 +47,7 @@ namespace Quarry.UserInterface.Controls
         private int placeMetres = -1;
         private int placeWidthCache = -1;
         private string livePlaceText;
+        private string livePlaceText2;
         private readonly bool placeIsBold;
         private readonly string title;
 
@@ -475,13 +476,48 @@ namespace Quarry.UserInterface.Controls
                 this.placeMetres = metres;
                 this.placeWidthCache = textWidth;
                 var text = $"{(objective.GroundDistanceOnly ? "~" : string.Empty)}{metres} m{objective.HeightHint(player)} · {this.placeName}";
-                this.livePlaceText = StringUtils.TrimNameToWidth(text, textWidth, UiStyle.BodyFont);
+                (this.livePlaceText, this.livePlaceText2) = WrapTwoLines(text, textWidth);
             }
 
             var abs = this.AbsoluteBounds;
             var centre = new Vector2(abs.X + textX + (ArrowBox / 2f), abs.Y + Pad + 20 + 9);
             BearingArrow.DrawArrow(spriteBatch, centre, (ArrowBox / 2f) - 1f, objective.Position, color * this.AbsoluteOpacity(), 2f);
             DrawShadowed(spriteBatch, this.livePlaceText, UiStyle.BodyFont, new Rectangle(textX + ArrowBox + 4, Pad + 20, textWidth, 18), color);
+
+            if (this.livePlaceText2 != null)
+            {
+                DrawShadowed(spriteBatch, this.livePlaceText2, UiStyle.BodyFont, new Rectangle(textX + ArrowBox + 4, Pad + 38, textWidth, 18), color);
+            }
+        }
+
+        // The card has room for one more line above the numerals: wrap there on a word break, and
+        // only trim with "…" when even two lines aren't enough.
+        private static (string First, string Second) WrapTwoLines(string text, int width)
+        {
+            var font = UiStyle.BodyFont;
+
+            if (font.MeasureString(text).Width <= width)
+            {
+                return (text, null);
+            }
+
+            var words = text.Split(' ');
+            var first = words[0];
+            var i = 1;
+
+            while (i < words.Length && font.MeasureString(first + " " + words[i]).Width <= width)
+            {
+                first += " " + words[i];
+                i++;
+            }
+
+            if (i >= words.Length)
+            {
+                return (StringUtils.TrimNameToWidth(first, width, font), null);
+            }
+
+            var second = string.Join(" ", words, i, words.Length - i);
+            return (first, StringUtils.TrimNameToWidth(second, width, font));
         }
 
         protected override void DisposeControl()
