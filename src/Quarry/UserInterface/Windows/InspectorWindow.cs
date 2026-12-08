@@ -55,6 +55,11 @@ namespace Quarry.UserInterface.Windows
         private int? objectiveIndex;
         private FlowPanel contentPanel;
         private bool isPinned;
+        private Label nextLine;
+        private int? nextLineBit;
+        private double nextLineTimer;
+        private double nextLineIdleTimer;
+        private Vector3 nextLinePosition;
         private bool wasResizing;
         private bool userSized;
 
@@ -125,6 +130,36 @@ namespace Quarry.UserInterface.Windows
         {
             base.UpdateContainer(gameTime);
             this.FitHeightToContent();
+            this.TickNextLine(gameTime);
+        }
+
+        // Same pacing as the Target List: 4Hz while the player moves, every 2s when standing still.
+        private void TickNextLine(GameTime gameTime)
+        {
+            if (this.nextLine is null || !this.Visible)
+            {
+                return;
+            }
+
+            this.nextLineTimer += gameTime.ElapsedGameTime.TotalSeconds;
+            this.nextLineIdleTimer += gameTime.ElapsedGameTime.TotalSeconds;
+
+            if (this.nextLineTimer < 0.25)
+            {
+                return;
+            }
+
+            this.nextLineTimer = 0;
+            var position = GameService.Gw2Mumble.PlayerCharacter.Position;
+
+            if (Vector3.DistanceSquared(position, this.nextLinePosition) < 0.25f && this.nextLineIdleTimer < 2.0)
+            {
+                return;
+            }
+
+            this.nextLinePosition = position;
+            this.nextLineIdleTimer = 0;
+            this.UpdateNextLine();
         }
 
         // Sized to what this achievement actually has instead of a fixed 520px, most of it empty for a
@@ -735,49 +770,71 @@ namespace Quarry.UserInterface.Windows
         // PlayerCharacter.Forward, confirmed against source), but RemainingObjective/NearestObjectiveService
         // carry only a distance, not a world position to compute a bearing from -- adding one is a
         // NearestObjectiveService change, and Batch F rules those out. Distance alone still works.
+        // Built whenever the achievement has mapped objectives anywhere, hidden while none is on this
+        // map; UpdateNextLine keeps the distance live as the player moves (and shows the line on arrival).
         private void BuildNextLine(int? bitIndex)
         {
+            this.nextLine = null;
+
             if (this.achievementService.PlayerAchievements is null || !this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
             {
                 return;
             }
 
-            var mapId = this.currentMapService.MapId;
-            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
-            var nearest = this.nearestObjectiveService.GetRemaining(this.achievement.Id, mapId, player);
+            this.nextLine = new Label
+            {
+                Parent = this.contentPanel,
+                Font = UiStyle.BodyFont,
+                WrapText = true,
+                AutoSizeHeight = true,
+                Width = this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance,
+            };
 
-            // Phase 56 (review item 21): a wiki row the aligner couldn't resolve comes through as -1, which
-            // used to match NearestObjectiveService's pooled untagged-route entry (also Bit = -1) and
-            // present the route's nearest breadcrumb as this step. Unknown is unknown.
-            var unresolved = bitIndex.HasValue && bitIndex.Value < 0;
+            this.nextLineBit = bitIndex;
+            this.UpdateNextLine();
+        }
 
-            RemainingObjective target = unresolved
-                ? null
-                : bitIndex.HasValue
-                    ? nearest.FirstOrDefault(o => o.Bit == bitIndex.Value)
-                    : nearest.FirstOrDefault();
+        private void UpdateNextLine()
+        {
+            var label = this.nextLine;
 
-            // Nothing nearby is the usual case on most maps; a line saying so is noise.
-            if (target is null && !unresolved)
+            if (label is null || label.Parent is null)
             {
                 return;
             }
 
-            var contentWidth = (this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance);
+            // Phase 56 (review item 21): a wiki row the aligner couldn't resolve comes through as -1, which
+            // used to match NearestObjectiveService's pooled untagged-route entry (also Bit = -1) and
+            // present the route's nearest breadcrumb as this step. Unknown is unknown.
+            var bitIndex = this.nextLineBit;
+            var unresolved = bitIndex.HasValue && bitIndex.Value < 0;
+            RemainingObjective target = null;
 
-            var text = unresolved
+            if (!unresolved)
+            {
+                var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+                var nearest = this.nearestObjectiveService.GetRemaining(this.achievement.Id, this.currentMapService.MapId, player);
+                target = bitIndex.HasValue ? nearest.FirstOrDefault(o => o.Bit == bitIndex.Value) : nearest.FirstOrDefault();
+            }
+
+            // Nothing nearby is the usual case on most maps; a line saying so is noise.
+            var show = unresolved || target != null;
+
+            if (label.Visible != show)
+            {
+                label.Visible = show;
+                // Re-flow so the rows below move to make room (or close the gap).
+                this.contentPanel.RecalculateLayout();
+            }
+
+            if (!show)
+            {
+                return;
+            }
+
+            label.Text = unresolved
                 ? "step not identified — this wiki row couldn't be matched to an API step"
                 : $"Nearest: {target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}";
-
-            var label = new Label
-            {
-                Parent = this.contentPanel,
-                Text = text,
-                Font = UiStyle.BodyFont,
-                WrapText = true,
-                AutoSizeHeight = true,
-                Width = contentWidth,
-            };
 
             UiStyle.ApplyShadow(label, target is null ? UiStyle.Rank : UiStyle.TextPrimary);
         }
