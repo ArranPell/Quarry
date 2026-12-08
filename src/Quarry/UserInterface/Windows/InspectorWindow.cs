@@ -37,6 +37,8 @@ namespace Quarry.UserInterface.Windows
         // The window's height follows its content within these bounds, then the content scrolls.
         private const int MinFitHeight = 180;
         private const int MaxFitHeight = 640;
+        private const int MinWindowWidth = 280;
+        private const int MaxWindowWidth = 720;
 
         private static readonly Logger Logger = Logger.GetLogger<InspectorWindow>();
 
@@ -69,6 +71,8 @@ namespace Quarry.UserInterface.Windows
         private Vector3 nextLinePosition;
         private bool wasResizing;
         private bool userSized;
+        // ContentRegion width the content was last laid out for; a drag to a new width rebuilds it.
+        private int builtWidth;
 
         public InspectorWindow(
             ContentsManager contentsManager,
@@ -182,7 +186,7 @@ namespace Quarry.UserInterface.Windows
         }
 
         // Sized to what this achievement actually has instead of a fixed 520px, most of it empty for a
-        // short entry. Width stays fixed.
+        // short entry.
         private void FitHeightToContent()
         {
             if (this.contentPanel is null || !this.Visible)
@@ -201,6 +205,12 @@ namespace Quarry.UserInterface.Windows
             {
                 this.wasResizing = false;
                 this.userSized = true;
+
+                // Labels wrap at a fixed width, so re-flow once the drag ends rather than every frame.
+                if (this.achievement != null && this.ContentRegion.Width != this.builtWidth)
+                {
+                    this.RebuildContent();
+                }
             }
 
             // After a drag the height is the user's.
@@ -230,9 +240,8 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
-        // Height only: the content is laid out for a fixed width.
         protected override Point HandleWindowResize(Point newSize)
-            => new Point(this.Size.X, MathHelper.Clamp(newSize.Y, MinFitHeight, 1024));
+            => new Point(MathHelper.Clamp(newSize.X, MinWindowWidth, MaxWindowWidth), MathHelper.Clamp(newSize.Y, MinFitHeight, 1024));
 
         protected override void OnResized(ResizedEventArgs e)
         {
@@ -262,6 +271,7 @@ namespace Quarry.UserInterface.Windows
         {
             this.contentPanel?.Dispose();
             this.guideButton = null;
+            this.builtWidth = this.ContentRegion.Width;
 
             this.contentPanel = new FlowPanel
             {
@@ -490,7 +500,7 @@ namespace Quarry.UserInterface.Windows
         //
         // A fixed expanded height stretched the image instead of showing it bigger (load-test
         // 2026-09-14) -- Image/ImageSpinner fills exactly the Width/Height given, it doesn't preserve
-        // the source aspect ratio itself. Width is fixed (the Inspector doesn't resize), so the correct
+        // the source aspect ratio itself. Width is fixed until the next rebuild, so the correct
         // expanded height is whatever keeps the *texture's own* aspect ratio at that width; falls back
         // to a fixed height only if the texture hasn't finished loading yet by the time of the click.
         private static void MakeImageExpandable(Control image, AsyncTexture2D texture)
