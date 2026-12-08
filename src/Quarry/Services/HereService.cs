@@ -307,23 +307,9 @@ namespace Quarry.Services
                 return Array.Empty<HereCandidate>();
             }
 
-            var excludedCategoryIds = new HashSet<int>(
-                this.achievementService.AchievementGroups
-                    .Where(g => ExcludedGroupNames.Contains(g.Name))
-                    .SelectMany(g => g.Categories));
-
             // The card needs a category for its icon, and the same group/category exclusions apply here as
             // on the map list -- an id with no allowed category is dropped rather than shown iconless.
-            var categoryByAchievementId = new Dictionary<int, AchievementCategory>();
-
-            foreach (var category in this.achievementService.AchievementCategories
-                .Where(c => c.Name != ExcludedCategoryName && !excludedCategoryIds.Contains(c.Id)))
-            {
-                foreach (var achievementId in category.Achievements)
-                {
-                    categoryByAchievementId[achievementId] = category;
-                }
-            }
+            var categoryByAchievementId = this.GetCategoryLookup().AllowedCategoryByAchievementId;
 
             var apiAchievements = await this.bitAlignmentService.GetAchievementsAsync(startedIds, cancellationToken);
             var nowUtc = DateTime.UtcNow;
@@ -387,12 +373,9 @@ namespace Quarry.Services
                 };
             }
 
-            var excludedCategoryIds = new HashSet<int>(
-                this.achievementService.AchievementGroups
-                    .Where(g => ExcludedGroupNames.Contains(g.Name))
-                    .SelectMany(g => g.Categories));
+            var categoryLookup = this.GetCategoryLookup();
 
-            bool IsAllowed(AchievementCategory c) => c.Name != ExcludedCategoryName && !excludedCategoryIds.Contains(c.Id);
+            bool IsAllowed(AchievementCategory c) => categoryLookup.IsAllowed(c);
 
             List<AchievementCategory> matchedCategories;
 
@@ -432,24 +415,12 @@ namespace Quarry.Services
 
             if (this.markerPackIndexService.Ready)
             {
-                Dictionary<int, AchievementCategory> categoryByAnyAchievementId = null;
+                var categoryByAnyAchievementId = categoryLookup.AllowedCategoryByAchievementId;
 
                 foreach (var id in this.markerPackIndexService.AchievementsOnMap(mapId))
                 {
                     if (!categoryByAchievementId.ContainsKey(id))
                     {
-                        if (categoryByAnyAchievementId is null)
-                        {
-                            categoryByAnyAchievementId = new Dictionary<int, AchievementCategory>();
-                            foreach (var anyCategory in this.achievementService.AchievementCategories.Where(IsAllowed))
-                            {
-                                foreach (var achievementId in anyCategory.Achievements)
-                                {
-                                    categoryByAnyAchievementId[achievementId] = anyCategory;
-                                }
-                            }
-                        }
-
                         if (!categoryByAnyAchievementId.TryGetValue(id, out var category))
                         {
                             continue;
@@ -574,6 +545,58 @@ namespace Quarry.Services
             };
         }
 
+        // The group/category exclusions and the id -> allowed category map depend only on the API's
+        // categories and groups, which are fetched once (or replaced by a retry), so they're built once
+        // per fetched pair instead of on every Here/Anywhere refresh. Rebuilt if either reference changes.
+        private CategoryLookup categoryLookup;
+
+        private CategoryLookup GetCategoryLookup()
+        {
+            var categories = this.achievementService.AchievementCategories;
+            var groups = this.achievementService.AchievementGroups;
+            var cached = Volatile.Read(ref this.categoryLookup);
+
+            if (cached != null && ReferenceEquals(cached.Categories, categories) && ReferenceEquals(cached.Groups, groups))
+            {
+                return cached;
+            }
+
+            var lookup = new CategoryLookup(categories, groups);
+            Volatile.Write(ref this.categoryLookup, lookup);
+            return lookup;
+        }
+
+        private sealed class CategoryLookup
+        {
+            private readonly HashSet<int> excludedCategoryIds;
+
+            public CategoryLookup(IEnumerable<AchievementCategory> categories, IEnumerable<AchievementGroup> groups)
+            {
+                this.Categories = categories;
+                this.Groups = groups;
+                this.excludedCategoryIds = new HashSet<int>(groups.Where(g => ExcludedGroupNames.Contains(g.Name)).SelectMany(g => g.Categories));
+
+                var allowedByAchievementId = new Dictionary<int, AchievementCategory>();
+                foreach (var category in categories.Where(this.IsAllowed))
+                {
+                    foreach (var achievementId in category.Achievements)
+                    {
+                        allowedByAchievementId[achievementId] = category;
+                    }
+                }
+
+                this.AllowedCategoryByAchievementId = allowedByAchievementId;
+            }
+
+            public IEnumerable<AchievementCategory> Categories { get; }
+
+            public IEnumerable<AchievementGroup> Groups { get; }
+
+            public IReadOnlyDictionary<int, AchievementCategory> AllowedCategoryByAchievementId { get; }
+
+            public bool IsAllowed(AchievementCategory category) => category.Name != ExcludedCategoryName && !this.excludedCategoryIds.Contains(category.Id);
+        }
+
         private static IOrderedEnumerable<HereCandidate> Rank(IEnumerable<HereCandidate> candidates)
             => candidates
                 .OrderByDescending(c => (double)c.Current / c.Max)
@@ -589,16 +612,28 @@ namespace Quarry.Services
             progressMax = 0;
 
             var id = apiAchievement.Id;
-            var flags = apiAchievement.Flags.Select(f => f.Value).ToList();
+            var isHidden = false;
+            var requiresUnlock = false;
 
-            // IgnoreNearlyComplete is excluded outright rather than demoted: these are bounded lists, not
-            // browse surfaces -- Phase 25's demotion rule is for the category view.
-            if (flags.Contains(AchievementFlag.IgnoreNearlyComplete) ||
-                flags.Contains(AchievementFlag.CategoryDisplay) ||
-                flags.Contains(AchievementFlag.Repeatable) ||
-                flags.Contains(AchievementFlag.Pvp))
+            // One pass over the flags rather than a list per candidate. IgnoreNearlyComplete is excluded
+            // outright rather than demoted: these are bounded lists, not browse surfaces -- Phase 25's
+            // demotion rule is for the category view.
+            foreach (var flag in apiAchievement.Flags)
             {
-                return false;
+                switch (flag.Value)
+                {
+                    case AchievementFlag.IgnoreNearlyComplete:
+                    case AchievementFlag.CategoryDisplay:
+                    case AchievementFlag.Repeatable:
+                    case AchievementFlag.Pvp:
+                        return false;
+                    case AchievementFlag.Hidden:
+                        isHidden = true;
+                        break;
+                    case AchievementFlag.RequiresUnlock:
+                        requiresUnlock = true;
+                        break;
+                }
             }
 
             this.achievementService.PlayerAchievementsById.TryGetValue(id, out var playerAchievement);
@@ -614,7 +649,7 @@ namespace Quarry.Services
             // old `Unlocked != true` dropped every Hidden achievement that doesn't use RequiresUnlock --
             // eight in-progress ones on the test account. Excluded only with no account record at all, or
             // an explicit Unlocked == false.
-            if (flags.Contains(AchievementFlag.Hidden) && (playerAchievement is null || playerAchievement.Unlocked == false))
+            if (isHidden && (playerAchievement is null || playerAchievement.Unlocked == false))
             {
                 return false;
             }
@@ -623,7 +658,7 @@ namespace Quarry.Services
             // 2026-09-09 over the 1,112 table achievements: 244 are RequiresUnlock and 137 carry
             // prerequisites. Bounded lists make a wasted slot expensive, and being sent to a map for
             // something that turns out to be locked is worse than not being told about it.
-            if (flags.Contains(AchievementFlag.RequiresUnlock) && playerAchievement?.Unlocked != true)
+            if (requiresUnlock && playerAchievement?.Unlocked != true)
             {
                 return false;
             }
