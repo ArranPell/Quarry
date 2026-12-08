@@ -1,4 +1,4 @@
-using Blish_HUD;
+﻿using Blish_HUD;
 using Blish_HUD.Controls;
 using Blish_HUD.Graphics.UI;
 using Blish_HUD.Settings;
@@ -23,7 +23,7 @@ namespace Quarry.UserInterface.Views
 
         // Phase 34: how many roaming achievements the "While you're here" line names before it
         // falls back to "(+N more)"; the full list is in its tooltip.
-        private const int OpportunisticNamesShown = 5;
+        private const int OpportunisticNamesShown = 3;
 
         // A full-width line: a category name, the "Also on this map" line, the "Anywhere:" header.
         private const int SectionLabelHeight = 24;
@@ -383,6 +383,8 @@ namespace Quarry.UserInterface.Views
             });
         }
 
+        private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
         private bool IsStale(int requestId, int mapIdAtRequest, CancellationToken cancellationToken)
             => cancellationToken.IsCancellationRequested
                 || requestId != this.requestSequence
@@ -397,7 +399,7 @@ namespace Quarry.UserInterface.Views
 
             this.headerLabel.Text = hidden.Count == 0
                 ? "Nothing hidden."
-                : $"Hidden: {hidden.Count} achievement(s), anywhere. Unhide from a card's + menu.";
+                : $"Hidden: {Plural(hidden.Count, "achievement")}, anywhere. Unhide from a card's ⋯ menu.";
 
             foreach (var candidate in hidden)
             {
@@ -429,7 +431,7 @@ namespace Quarry.UserInterface.Views
                 // empty map, and the product rule says say which rather than showing nothing.
                 if (result.FilteredByGuidance > 0)
                 {
-                    this.headerLabel.Text = $"{mapName}: {result.FilteredByGuidance} achievement(s) here, none guided well enough for your filter.";
+                    this.headerLabel.Text = $"{mapName}: {Plural(result.FilteredByGuidance, "achievement")} here, none guided well enough for your filter.";
                 }
                 else
                 {
@@ -441,14 +443,14 @@ namespace Quarry.UserInterface.Views
             else if (!result.CategorySupported)
             {
                 this.headerLabel.Text = result.Partial
-                    ? $"{mapName}: {result.Candidates.Count} guided achievement(s) here (some couldn't be fetched — try again shortly)."
-                    : $"{mapName}: {result.Candidates.Count} guided achievement(s) here.";
+                    ? $"{mapName}: {Plural(result.Candidates.Count, "guided achievement")} here (some couldn't be fetched — try again shortly)."
+                    : $"{mapName}: {Plural(result.Candidates.Count, "guided achievement")} here.";
             }
             else
             {
                 this.headerLabel.Text = result.Partial
-                    ? $"{mapName}: {result.Candidates.Count} achievement(s) close to done (some couldn't be fetched — try again shortly)."
-                    : $"{mapName}: {result.Candidates.Count} achievement(s) close to done.";
+                    ? $"{mapName}: {Plural(result.Candidates.Count, "achievement")} to work on (some couldn't be fetched — try again shortly)."
+                    : $"{mapName}: {Plural(result.Candidates.Count, "achievement")} to work on.";
             }
 
             // Phase 31: say what was withheld rather than just showing less. Per-map, unlike the
@@ -515,11 +517,11 @@ namespace Quarry.UserInterface.Views
         private void RenderOpportunisticLine(IReadOnlyList<HereCandidate> opportunistic)
         {
             var named = opportunistic.Take(OpportunisticNamesShown).Select(c => c.Achievement.Name.Trim()).ToList();
-            var text = $"Also on this map, no route known: {string.Join(", ", named)}";
+            var text = $"Also here, no route: {string.Join(", ", named)}";
 
             if (opportunistic.Count > named.Count)
             {
-                text += $" (+{opportunistic.Count - named.Count} more)";
+                text += $" +{opportunistic.Count - named.Count} more (hover)";
             }
 
             var label = this.CreateSectionLabel(StringUtils.TrimNameToWidth(text, this.flowPanel.ContentRegion.Width - 16));

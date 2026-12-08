@@ -91,7 +91,9 @@ namespace Quarry.UserInterface.Controls
 
             if (nearest.Count == 0)
             {
-                this.placeText = "no route on this map";
+                // Nothing to say rather than "no route on this map" on most cards: the line is kept for
+                // real guidance so the cards that have it stand out.
+                this.placeText = null;
                 this.placeIsBold = false;
             }
             else
@@ -189,10 +191,49 @@ namespace Quarry.UserInterface.Controls
                 this.BasicTooltipText = this.hereCardActions.DescribeExclusion(this.achievement.Id);
             }
 
-            // Built eagerly because Control.Menu drives the right-click path; disposed in DisposeControl,
-            // since a ContextMenuStrip reparents itself to SpriteScreen when shown and nothing else cleans
-            // it up (Phase 31).
+            this.hideLabel = new Label
+            {
+                Parent = this,
+                Text = "⋯",
+                Font = UiStyle.SectionFont,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Width = HideGlyphSize + 4,
+                Height = HideGlyphSize + 2,
+                BasicTooltipText = isHidden ? "More: unhide" : "More: target, hide for today, hide for good",
+            };
+
+            UiStyle.ApplyShadow(this.hideLabel, UiStyle.TextSecondary);
+
+            // A left click on "⋯", never a right-click menu (Blish's module guidelines). Rebuilt on every
+            // open so the Target List item reads right after a track/untrack elsewhere.
+            this.hideLabel.Click += (s, e) =>
+            {
+                this.BuildHereMenu(isHidden);
+                this.hereMenu.Show(GameService.Input.Mouse.Position);
+            };
+        }
+
+        private void BuildHereMenu(bool isHidden)
+        {
+            // Disposed here and in DisposeControl, since a ContextMenuStrip reparents itself to
+            // SpriteScreen when shown and nothing else cleans it up (Phase 31).
+            this.hereMenu?.Dispose();
             this.hereMenu = new ContextMenuStrip();
+
+            if (!this.isComplete)
+            {
+                var tracked = this.achievementTrackerService.IsBeingTracked(this.achievement.Id);
+                var target = this.hereMenu.AddMenuItem(tracked ? "Drop from Target List" : "Add to Target List");
+                target.Click += this.AchievementCard_Click;
+            }
+
+            var packBacked = this.guidance.Tier == GuidanceTier.Tagged || this.guidance.Tier == GuidanceTier.Route;
+
+            if (this.huntService.CanPeek && packBacked)
+            {
+                var peek = this.hereMenu.AddMenuItem("Show route in Pathing");
+                peek.Click += (s, e) => this.huntService.Peek(this.achievement.Id);
+            }
 
             if (isHidden)
             {
@@ -209,23 +250,6 @@ namespace Quarry.UserInterface.Controls
                 notInterested.BasicTooltipText = "Hide from Here until you un-hide it.";
                 notInterested.Click += (s, e) => this.hereCardActions.HideIndefinitely(this.achievement.Id);
             }
-
-            this.Menu = this.hereMenu;
-
-            this.hideLabel = new Label
-            {
-                Parent = this,
-                Text = isHidden ? "+" : "x",
-                Font = UiStyle.BodyFont,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Width = HideGlyphSize,
-                Height = HideGlyphSize,
-                BasicTooltipText = isHidden ? "Show this achievement in Here again" : "Hide this from Here (also on right-click)",
-            };
-
-            UiStyle.ApplyShadow(this.hideLabel, UiStyle.Rank);
-
-            this.hideLabel.Click += (s, e) => this.hereMenu.Show(GameService.Input.Mouse.Position);
         }
 
         public override void RecalculateLayout()
@@ -236,7 +260,7 @@ namespace Quarry.UserInterface.Controls
 
             if (this.hideLabel != null)
             {
-                this.hideLabel.Location = new Point(width - Pad - HideGlyphSize, Pad - 2);
+                this.hideLabel.Location = new Point(width - Pad - this.hideLabel.Width + 2, Pad - 3);
             }
 
             if (this.eye != null)
@@ -318,7 +342,7 @@ namespace Quarry.UserInterface.Controls
                 spriteBatch.DrawStringOnCtrl(this, rankText, UiStyle.BodyFont, new Rectangle(textX, Pad, rankWidth, 18), UiStyle.Rank);
             }
 
-            var hideReserve = this.hideLabel != null ? HideGlyphSize + 6 : 0;
+            var hideReserve = this.hideLabel != null ? this.hideLabel.Width + 4 : 0;
             var titleWidth = System.Math.Max(40, bounds.Width - textX - rankWidth - Pad - hideReserve);
             var trimmedTitle = StringUtils.TrimNameToWidth(this.title, titleWidth, UiStyle.TitleFont);
 
@@ -338,9 +362,19 @@ namespace Quarry.UserInterface.Controls
             }
             else
             {
-                var numeralColor = this.progress.Fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary;
                 var numeralText = this.progress.Text ?? string.Empty;
-                DrawShadowed(spriteBatch, numeralText, UiStyle.NumeralFont, new Rectangle(textX, numeralY, 70, 20), numeralColor);
+
+                if (this.progress.Max <= 0)
+                {
+                    // "Not started" is a state, not a number: body size and muted, so it doesn't compete
+                    // with real progress on the cards beside it.
+                    DrawShadowed(spriteBatch, numeralText, UiStyle.BodyFont, new Rectangle(textX, numeralY + 2, 140, 18), UiStyle.Rank);
+                }
+                else
+                {
+                    var numeralColor = this.progress.Fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary;
+                    DrawShadowed(spriteBatch, numeralText, UiStyle.NumeralFont, new Rectangle(textX, numeralY, 70, 20), numeralColor);
+                }
 
                 if (this.progress.Max > 0)
                 {
