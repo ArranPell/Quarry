@@ -20,7 +20,10 @@ namespace Quarry.UserInterface.Controls
 
         public Color ArrowColor { get; set; } = UiStyle.Accent;
 
-        protected override CaptureType CapturesInput() => CaptureType.None;
+        // Off by default so an arrow never eats clicks meant for what's under it (the on-screen one).
+        public bool Clickable { get; set; }
+
+        protected override CaptureType CapturesInput() => this.Clickable ? CaptureType.Mouse : CaptureType.None;
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
         {
@@ -29,37 +32,41 @@ namespace Quarry.UserInterface.Controls
                 return;
             }
 
-            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
-            var camera = GameService.Gw2Mumble.PlayerCamera.Forward;
-            var toTarget = new Vector2(this.Target.Value.X - player.X, this.Target.Value.Y - player.Y);
-            var facing = new Vector2(camera.X, camera.Y);
-
             var abs = this.AbsoluteBounds;
             var centre = new Vector2(abs.X + (abs.Width / 2f), abs.Y + (abs.Height / 2f));
-            var color = this.ArrowColor * this.AbsoluteOpacity();
+            var radius = (Math.Min(abs.Width, abs.Height) / 2f) - 1f;
+            DrawArrow(spriteBatch, centre, radius, this.Target.Value, this.ArrowColor * this.AbsoluteOpacity(), Thickness);
+        }
+
+        // Shared with the on-screen guide. centre/radius are in absolute UI coordinates.
+        public static void DrawArrow(SpriteBatch spriteBatch, Vector2 centre, float radius, Vector3 target, Color color, float thickness)
+        {
+            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+            var camera = GameService.Gw2Mumble.PlayerCamera.Forward;
+            var toTarget = new Vector2(target.X - player.X, target.Y - player.Y);
+            var facing = new Vector2(camera.X, camera.Y);
 
             if (toTarget.LengthSquared() < ArrivedMetres * ArrivedMetres || facing.LengthSquared() < 1e-6f)
             {
-                DrawLine(spriteBatch, centre - new Vector2(2.5f, 0), centre + new Vector2(2.5f, 0), color, 5f);
+                var dot = Math.Max(thickness * 2.5f, 5f);
+                DrawLine(spriteBatch, centre - new Vector2(dot / 2, 0), centre + new Vector2(dot / 2, 0), color, dot);
                 return;
             }
 
             // Signed angle from facing to target in the ground plane (counter-clockwise positive, i.e.
             // positive = target is to the left). Screen rotation is clockwise-positive, hence the minus.
             var cross = (facing.X * toTarget.Y) - (facing.Y * toTarget.X);
-            var dot = Vector2.Dot(facing, toTarget);
-            var screenAngle = -(float)Math.Atan2(cross, dot);
+            var screenAngle = -(float)Math.Atan2(cross, Vector2.Dot(facing, toTarget));
 
-            var radius = (Math.Min(abs.Width, abs.Height) / 2f) - 1f;
             var dir = new Vector2((float)Math.Sin(screenAngle), -(float)Math.Cos(screenAngle));
             var tip = centre + (dir * radius);
             var tail = centre - (dir * radius);
 
-            DrawLine(spriteBatch, tail, tip, color, Thickness);
+            DrawLine(spriteBatch, tail, tip, color, thickness);
 
             var head = radius * 0.6f;
-            DrawLine(spriteBatch, tip, tip + (Rotate(-dir, 0.55f) * head), color, Thickness);
-            DrawLine(spriteBatch, tip, tip + (Rotate(-dir, -0.55f) * head), color, Thickness);
+            DrawLine(spriteBatch, tip, tip + (Rotate(-dir, 0.55f) * head), color, thickness);
+            DrawLine(spriteBatch, tip, tip + (Rotate(-dir, -0.55f) * head), color, thickness);
         }
 
         private static Vector2 Rotate(Vector2 v, float radians)

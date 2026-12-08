@@ -74,10 +74,14 @@ namespace Quarry.UserInterface.Windows
         private readonly SettingEntry<int> hereCap;
         private readonly Logger logger;
         private readonly Action openOverview;
+        private readonly IGuidanceService guidanceService;
+        private readonly Dictionary<int, Quarry.UserInterface.Controls.BearingArrow> rowArrowsById = new Dictionary<int, Quarry.UserInterface.Controls.BearingArrow>();
+        private const int RowArrowSize = 14;
         private readonly Texture2D texture;
         private readonly Dictionary<int, Panel> trackedAchievements = new Dictionary<int, Panel>();
         private readonly Dictionary<int, (Panel Row, Label NameLabel, Label ProgressLabel, Label NextLabel, ContextMenuStrip Menu, Image DropEye, Label MoreLabel)> rowControlsById = new Dictionary<int, (Panel, Label, Label, Label, ContextMenuStrip, Image, Label)>();
         private readonly Dictionary<int, string> rowNamesById = new Dictionary<int, string>();
+        private readonly Dictionary<int, int> rowTooltipKeys = new Dictionary<int, int>();
         private readonly List<(Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name)> hereStripRows = new List<(Panel, Label, Label, Label, Label, ContextMenuStrip, string)>();
         private readonly CancellationTokenSource hereStripCts = new CancellationTokenSource();
         private double nearestRefreshAccumulator;
@@ -125,8 +129,11 @@ namespace Quarry.UserInterface.Windows
             IHereExclusionService hereExclusionService,
             SettingEntry<int> hereCap,
             Logger logger,
-            Action openOverview)
+            Action openOverview,
+            IGuidanceService guidanceService)
         {
+            this.guidanceService = guidanceService;
+            this.guidanceService.Changed += this.GuidanceService_Changed;
             this.contentsManager = contentsManager;
             this.achievementTrackerService = achievementTrackerService;
             this.achievementService = achievementService;
@@ -287,17 +294,42 @@ namespace Quarry.UserInterface.Windows
             ContextMenuStrip menu = null;
             Label moreLabel = null;
 
-            if (this.huntService.CanPeek && this.nearestObjectiveService.HasAnyObjectives(achievementId))
+            if (this.nearestObjectiveService.HasAnyObjectives(achievementId))
             {
                 menu = new ContextMenuStrip();
-                var peek = menu.AddMenuItem("Show route in Pathing");
-                peek.Click += (s, e) => this.huntService.Peek(achievementId);
+                var guide = menu.AddMenuItem("Guide me here");
+                guide.Click += (s, e) => this.ToggleGuide(achievementId);
+
+                if (this.huntService.CanPeek)
+                {
+                    var peek = menu.AddMenuItem("Show route in Pathing");
+                    peek.Click += (s, e) => this.huntService.Peek(achievementId);
+                }
+
                 var drop = menu.AddMenuItem("Remove from Target List");
                 drop.Click += (s, e) => this.achievementTrackerService.RemoveAchievement(achievementId);
 
-                moreLabel = CreateMoreLabel(row, 16, "More: show route, remove");
-                moreLabel.Click += (s, e) => menu.Show(GameService.Input.Mouse.Position);
+                moreLabel = CreateMoreLabel(row, 16, "More: guide me, show route, remove");
+                moreLabel.Click += (s, e) =>
+                {
+                    guide.Text = this.guidanceService.FocusAchievementId == achievementId ? "Stop guiding" : "Guide me here";
+                    menu.Show(GameService.Input.Mouse.Position);
+                };
             }
+
+            // Direction to this target's own nearest step; click it to be guided there.
+            var rowArrow = new Quarry.UserInterface.Controls.BearingArrow
+            {
+                Parent = row,
+                Size = new Point(RowArrowSize, RowArrowSize),
+                Location = new Point(4, 21),
+                Visible = false,
+                Clickable = true,
+                BasicTooltipText = "Guide me here (click again to stop)",
+            };
+
+            rowArrow.Click += (s, e) => this.ToggleGuide(achievementId);
+            this.rowArrowsById[achievementId] = rowArrow;
 
             // Load-test 2026-09-13: wiring Click on the row *and* on dropEye (which sits on top of it)
             // fired both handlers for one click on the eye -- dropped the achievement and then opened it
@@ -369,7 +401,37 @@ namespace Quarry.UserInterface.Windows
             var nameWidth = Math.Max(c.ProgressLabel.Location.X - 10, 20);
             c.NameLabel.Width = nameWidth;
             c.NameLabel.Text = StringUtils.TrimNameToWidth(this.rowNamesById.TryGetValue(achievementId, out var name) ? name : string.Empty, nameWidth);
-            c.NextLabel.Width = c.Row.ContentRegion.Width - 8;
+            c.NextLabel.Location = new Point(RowArrowSize + 8, 20);
+            c.NextLabel.Width = c.Row.ContentRegion.Width - RowArrowSize - 12;
+        }
+
+        private void ToggleGuide(int achievementId)
+        {
+            if (this.guidanceService.FocusAchievementId == achievementId)
+            {
+                this.guidanceService.ClearFocus();
+            }
+            else
+            {
+                this.guidanceService.Focus(achievementId);
+            }
+        }
+
+        private void GuidanceService_Changed()
+        {
+            this.UpdateNearestStrip(this.guidanceService.Current);
+
+            // The focused target's name and arrow stand out so it's clear which one the guide follows.
+            foreach (var entry in this.rowControlsById)
+            {
+                var focused = this.guidanceService.FocusAchievementId == entry.Key;
+                UiStyle.ApplyShadow(entry.Value.NameLabel, focused ? UiStyle.Accent : UiStyle.TextPrimary);
+
+                if (this.rowArrowsById.TryGetValue(entry.Key, out var arrow))
+                {
+                    arrow.ArrowColor = focused ? UiStyle.NearDone : UiStyle.TextSecondary;
+                }
+            }
         }
 
         // Same ordering AchievementItemOverview uses for its "Nearest to done" mode: never-started
@@ -813,21 +875,17 @@ namespace Quarry.UserInterface.Windows
         // the same GetRemaining calls each row already needs, so this reuses them rather than asking twice.
         private void RefreshNearestObjectives()
         {
-            RemainingObjective bestObjective = null;
-            var bestAchievementId = 0;
-
+            // The strip comes from GuidanceService (Changed), which the on-screen arrow shares.
             foreach (var achievementId in this.trackedAchievements.Keys.ToList())
             {
                 var top = this.RefreshNearestForAchievement(achievementId);
 
-                if (top != null && (bestObjective is null || top.DistanceMetres < bestObjective.DistanceMetres))
+                if (this.rowArrowsById.TryGetValue(achievementId, out var arrow))
                 {
-                    bestObjective = top;
-                    bestAchievementId = achievementId;
+                    arrow.Target = top?.Position;
+                    arrow.Visible = top != null;
                 }
             }
-
-            this.UpdateNearestStrip(bestObjective, bestAchievementId);
         }
 
         // No bearing arrow: RemainingObjective carries a distance but no world position to compute one
@@ -873,7 +931,14 @@ namespace Quarry.UserInterface.Windows
                 var nameWidth = Math.Max(rowControls.NextLabel.Width - (int)UiStyle.BodyFont.MeasureString(suffix).Width - 10, 20);
                 rowControls.NextLabel.Text = $"{StringUtils.TrimNameToWidth(top.Name, nameWidth)}{suffix}";
                 UiStyle.ApplyTextPrimary(rowControls.NextLabel);
-                rowControls.NextLabel.BasicTooltipText = AchievementProgress.FormatNearestText(nearest);
+                // Rebuilt only when the list of what's left changes, not on every 4Hz distance tick.
+                var tooltipKey = nearest.Count * 397 ^ top.Bit;
+                if (!this.rowTooltipKeys.TryGetValue(achievementId, out var key) || key != tooltipKey)
+                {
+                    this.rowTooltipKeys[achievementId] = tooltipKey;
+                    rowControls.NextLabel.BasicTooltipText = AchievementProgress.FormatNearestText(nearest);
+                }
+
                 SetRowCompact(rowControls.Row, rowControls.NextLabel, false);
             }
 
@@ -891,10 +956,31 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
-        private void UpdateNearestStrip(RemainingObjective objective, int achievementId)
+        private void UpdateNearestStrip(GuideTarget guide)
         {
-            if (objective is null)
+            if (this.nearestStripLabel is null)
             {
+                return;
+            }
+
+            if (guide is null)
+            {
+                // Focused on something with nothing left on this map: say so instead of going blank.
+                var focusId = this.guidanceService.FocusAchievementId;
+
+                if (focusId.HasValue && this.achievementService.AchievementsById.TryGetValue(focusId.Value, out var focusAchievement))
+                {
+                    this.nearestStripLabel.Visible = true;
+                    this.nearestStripLabel.Text = $"{focusAchievement.Name.Trim()}: nothing on this map";
+                    this.nearestStripLabel.BasicTooltipText = "Guiding this achievement. Click to go back to the nearest target.";
+                    UiStyle.ApplyShadow(this.nearestStripLabel, UiStyle.Rank);
+                    this.nearestArrow.Visible = false;
+                    this.nearestWaypointIcon.Visible = false;
+                    this.openQuarryIcon.Visible = true;
+                    this.openQuarryLabel.Visible = false;
+                    return;
+                }
+
                 this.nearestStripLabel.Visible = false;
                 this.nearestArrow.Visible = false;
                 this.nearestWaypointIcon.Visible = false;
@@ -903,21 +989,43 @@ namespace Quarry.UserInterface.Windows
                 return;
             }
 
+            var objective = guide.Objective;
+            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+
             this.nearestStripLabel.Visible = true;
             this.nearestArrow.Visible = true;
             this.nearestArrow.Target = objective.Position;
+            this.nearestArrow.ArrowColor = guide.Arrived ? UiStyle.NearDone : UiStyle.Accent;
             this.openQuarryIcon.Visible = true;
             this.openQuarryLabel.Visible = false;
 
-            var mapId = this.currentMapService.MapId;
-            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
-            var suffix = objective.GroundDistanceOnly ? $" · ~{objective.DistanceMetres:F0} m" : $" · {objective.DistanceMetres:F0} m";
-            this.nearestStripLabel.Text = $"{objective.Name}{suffix}{objective.HeightHint(player)}";
-            this.nearestStripLabel.BasicTooltipText = "Nearest objective. The arrow points the way relative to your camera.";
-            var suggestion = this.nearestObjectiveService.NearestWaypoint(achievementId, mapId, player);
+            if (guide.Arrived && objective.Row >= 0)
+            {
+                this.nearestStripLabel.Text = $"You're there. Tick {objective.Name}?";
+                this.nearestStripLabel.BasicTooltipText = "Click to mark this step done for you now; the API confirms it within a few minutes.";
+                UiStyle.ApplyShadow(this.nearestStripLabel, UiStyle.NearDone);
+            }
+            else
+            {
+                var suffix = objective.GroundDistanceOnly ? $" · ~{objective.DistanceMetres:F0} m" : $" · {objective.DistanceMetres:F0} m";
+                this.nearestStripLabel.Text = guide.Arrived ? $"You're there: {objective.Name}" : $"{objective.Name}{suffix}{objective.HeightHint(player)}";
+                this.nearestStripLabel.BasicTooltipText = guide.Focused
+                    ? "Guiding the target you picked. The arrow points the way relative to your camera. Click to go back to the nearest target."
+                    : "Nearest objective. The arrow points the way relative to your camera.";
+                UiStyle.ApplyShadow(this.nearestStripLabel, guide.Arrived ? UiStyle.NearDone : guide.Focused ? UiStyle.NearDone : UiStyle.Accent);
+            }
 
+            var suggestion = guide.Waypoint;
             this.nearestWaypointIcon.Visible = suggestion != null;
-            this.nearestWaypointIcon.BasicTooltipText = suggestion?.Describe() ?? "No waypoint known for this map yet";
+
+            // Highlighted when porting actually saves walking, with how much in the tooltip.
+            var worthIt = suggestion != null && suggestion.WorthTaking;
+            this.nearestWaypointIcon.Tint = worthIt ? UiStyle.NearDone : Color.White;
+            this.nearestWaypointIcon.BasicTooltipText = suggestion is null
+                ? null
+                : worthIt
+                    ? $"Waypoint saves ~{suggestion.MetresOnFoot - suggestion.MetresFromObjective:F0} m of walking\n{suggestion.Describe()}"
+                    : suggestion.Describe();
 
             // Rebound on every refresh rather than kept as a standing subscription: the suggestion (and
             // which achievement it belongs to) can change between refreshes as the player moves.
@@ -936,6 +1044,21 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
+        // Arrived: tick the step. Guiding a picked target: go back to the nearest.
+        private void NearestStripLabel_Click(object sender, Blish_HUD.Input.MouseEventArgs e)
+        {
+            var guide = this.guidanceService.Current;
+
+            if (guide != null && guide.Arrived && guide.Objective.Row >= 0)
+            {
+                this.guidanceService.TickArrived();
+            }
+            else if (this.guidanceService.FocusAchievementId.HasValue)
+            {
+                this.guidanceService.ClearFocus();
+            }
+        }
+
         private void AchievementTrackerService_AchievementUntracked(int achievement)
         {
             if (this.trackedAchievements.TryGetValue(achievement, out var panel))
@@ -951,6 +1074,8 @@ namespace Quarry.UserInterface.Windows
 
             _ = this.rowControlsById.Remove(achievement);
             _ = this.rowNamesById.Remove(achievement);
+            _ = this.rowArrowsById.Remove(achievement);
+            _ = this.rowTooltipKeys.Remove(achievement);
 
             if (this.trackedAchievements.Count == 0)
             {
@@ -1032,6 +1157,7 @@ namespace Quarry.UserInterface.Windows
             };
 
             UiStyle.ApplyShadow(this.nearestStripLabel, UiStyle.Accent);
+            this.nearestStripLabel.Click += this.NearestStripLabel_Click;
 
             this.nearestWaypointIcon = new Image()
             {
@@ -1285,6 +1411,8 @@ namespace Quarry.UserInterface.Windows
 
             this.trackedAchievements.Clear();
             this.rowControlsById.Clear();
+            this.rowArrowsById.Clear();
+            this.rowTooltipKeys.Clear();
 
             return trackedIds;
         }
@@ -1369,6 +1497,7 @@ namespace Quarry.UserInterface.Windows
             this.markerPackIndexService.Changed -= this.MarkerPackIndexService_Changed;
             this.hereExclusionService.Changed -= this.HereExclusionService_Changed;
             this.hereService.CandidatesInvalidated -= this.RefreshHereStrip;
+            this.guidanceService.Changed -= this.GuidanceService_Changed;
 
             this.hereStripCts.Cancel();
             this.hereStripCts.Dispose();
