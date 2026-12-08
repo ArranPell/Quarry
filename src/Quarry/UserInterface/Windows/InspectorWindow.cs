@@ -37,7 +37,6 @@ namespace Quarry.UserInterface.Windows
         // The window's height follows its content within these bounds, then the content scrolls.
         private const int MinFitHeight = 180;
         private const int MaxFitHeight = 640;
-        private const int WindowTitleBarHeight = 40;
 
         private static readonly Logger Logger = Logger.GetLogger<InspectorWindow>();
 
@@ -56,6 +55,8 @@ namespace Quarry.UserInterface.Windows
         private int? objectiveIndex;
         private FlowPanel contentPanel;
         private bool isPinned;
+        private bool wasResizing;
+        private int? userHeightCap;
 
         public InspectorWindow(
             ContentsManager contentsManager,
@@ -100,11 +101,12 @@ namespace Quarry.UserInterface.Windows
             // source) it overran the close button before the name even got interesting -- a fixed label
             // says what the window is instead.
             this.Title = "Inspector";
+            this.CanResize = true;
         }
 
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
-            WindowBodyPainter.PaintBody(spriteBatch, this, this.ContentRegion, showLeftAccent: false);
+            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this), showLeftAccent: false);
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
 
@@ -134,6 +136,19 @@ namespace Quarry.UserInterface.Windows
                 return;
             }
 
+            // A height the user drags to becomes the cap; the window still shrinks to fit below it.
+            if (this.Resizing)
+            {
+                this.wasResizing = true;
+                return;
+            }
+
+            if (this.wasResizing)
+            {
+                this.wasResizing = false;
+                this.userHeightCap = this.Size.Y;
+            }
+
             var bottom = 0;
 
             foreach (var child in this.contentPanel.Children)
@@ -144,13 +159,20 @@ namespace Quarry.UserInterface.Windows
                 }
             }
 
-            var target = MathHelper.Clamp(bottom + 12 + WindowTitleBarHeight, MinFitHeight, MaxFitHeight);
+            // bottom already includes the panel's top padding; add the bottom padding and the window
+            // frame (read off the window: ContentRegion starts 59px down, not 40).
+            var chrome = this.Size.Y - this.ContentRegion.Height;
+            var target = MathHelper.Clamp(bottom + 12 + chrome, MinFitHeight, this.userHeightCap ?? MaxFitHeight);
 
             if (Math.Abs(this.Size.Y - target) > 1)
             {
                 this.Size = new Point(this.Size.X, target);
             }
         }
+
+        // Height only: the content is laid out for a fixed width.
+        protected override Point HandleWindowResize(Point newSize)
+            => new Point(this.Size.X, MathHelper.Clamp(newSize.Y, MinFitHeight, 1024));
 
         protected override void OnResized(ResizedEventArgs e)
         {

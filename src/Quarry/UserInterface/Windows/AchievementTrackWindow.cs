@@ -169,7 +169,7 @@ namespace Quarry.UserInterface.Windows
 
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
-            WindowBodyPainter.PaintBody(spriteBatch, this, this.ContentRegion, showLeftAccent: false);
+            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this), showLeftAccent: false);
 
             // Phase 35: the Here strip's top edge -- separates "what you're doing" (targets, above) from
             // "what you could add" (the strip, below). Only drawn when the strip has content; y is kept
@@ -188,6 +188,8 @@ namespace Quarry.UserInterface.Windows
         private const int MinWindowWidth = 220;
         private const int MinWindowHeight = 150;
         private bool applyingSizeClamp;
+        private bool wasResizing;
+        private int? userHeightCap;
 
         protected override void OnResized(Blish_HUD.Controls.ResizedEventArgs e)
         {
@@ -721,9 +723,22 @@ namespace Quarry.UserInterface.Windows
         // instead of pinned to the bottom of a tall, mostly empty window. Width stays the user's.
         private void FitHeightToContent()
         {
-            if (this.flowPanel is null || this.Dragging)
+            if (this.flowPanel is null)
             {
                 return;
+            }
+
+            // A height the user drags to becomes the cap; the window still shrinks to fit below it.
+            if (this.Resizing)
+            {
+                this.wasResizing = true;
+                return;
+            }
+
+            if (this.wasResizing)
+            {
+                this.wasResizing = false;
+                this.userHeightCap = this.Size.Y;
             }
 
             var rowsHeight = 0;
@@ -742,8 +757,11 @@ namespace Quarry.UserInterface.Windows
 
             var summaryHeight = this.sessionSummaryLabel.Visible ? SummaryRowHeight : 0;
             var contentHeight = NearestStripHeight + rowsHeight + this.HereStripContentHeight() + summaryHeight + 6;
-            var maxHeight = (int)(GameService.Graphics.SpriteScreen.Height * MaxScreenHeightFraction);
-            var target = Math.Min(Math.Max(contentHeight + WindowTitleBarHeight, MinWindowHeight), Math.Max(maxHeight, MinWindowHeight));
+            // The frame above and below ContentRegion, read off the window rather than assumed (it is
+            // 59px here, not the 40px title bar alone).
+            var chrome = this.Size.Y - this.ContentRegion.Height;
+            var maxHeight = this.userHeightCap ?? (int)(GameService.Graphics.SpriteScreen.Height * MaxScreenHeightFraction);
+            var target = Math.Min(Math.Max(contentHeight + chrome, MinWindowHeight), Math.Max(maxHeight, MinWindowHeight));
 
             if (Math.Abs(this.Size.Y - target) > 1)
             {
