@@ -650,6 +650,7 @@ namespace Quarry
             this.dependencyInjectionContainer.AchievementService?.Dispose();
             this.dependencyInjectionContainer.PersistenceService?.Dispose();
             this.dependencyInjectionContainer.TextureService?.Dispose();
+            (this.dependencyInjectionContainer.ExternalImageService as IDisposable)?.Dispose();
 
             // Last, after every task that reads these tokens has been told to stop.
             this.saveDebounceCts?.Dispose();
