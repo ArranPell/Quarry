@@ -1,3 +1,4 @@
+using Blish_HUD.Controls;
 using Quarry.Models;
 using Blish_HUD;
 using Microsoft.Xna.Framework;
@@ -91,5 +92,29 @@ namespace Quarry.UserInterface
 
             public static Color Area => GuidanceStyle.Area;
         }
+
+        // Width of the "⋯" menu glyph used on rows and cards.
+        public const int MenuGlyphWidth = 16;
+
+        // Blish UI rule: no right-click menus -- a left-click "⋯" opens them instead.
+        public static Label CreateMoreLabel(Container parent, int height, string tooltip)
+        {
+            var label = new Label()
+            {
+                Parent = parent,
+                Text = "⋯",
+                Font = SectionFont,
+                Width = MenuGlyphWidth,
+                Height = height,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                BasicTooltipText = tooltip,
+            };
+
+            ApplyShadow(label, TextSecondary);
+            return label;
+        }
+
+        public static int MeasureBodyWidth(string text)
+            => string.IsNullOrEmpty(text) ? 0 : (int)System.Math.Ceiling(BodyFont.MeasureString(text).Width);
     }
 }

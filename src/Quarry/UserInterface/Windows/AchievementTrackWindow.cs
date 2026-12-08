@@ -25,7 +25,6 @@ namespace Quarry.UserInterface.Windows
         private const int RowHeight = 40;
         // A target with nothing to say about this map (no route, no area) drops its second line.
         private const int CompactRowHeight = 22;
-        private const int RowMenuGlyphWidth = 16;
         // The window grows to fit its rows, up to this share of the screen, then scrolls.
         private const float MaxScreenHeightFraction = 0.7f;
         // Phase 35: 22 -> 28, to give the now-20px icons (was 16) room to re-centre at y=4.
@@ -43,16 +42,6 @@ namespace Quarry.UserInterface.Windows
         private const double NearestRefreshIntervalSeconds = 0.25;
         private const double NearestIdleRefreshSeconds = 2.0;
         private const float NearestMoveThresholdMetres = 0.5f;
-        // Phase 35: the Here strip -- top 3 candidates for the current map, always on (Phase 36's
-        // ShowHereStrip toggle was retired before it existed). One 24px header line plus up to three
-        // 24px rows, above the session-summary line.
-        private const int HereStripCap = 3;
-        private const int HereHeaderHeight = 24;
-        private const int HereRowHeight = 24;
-        private const int HereDividerHeight = 1;
-        private const int HereStripPadding = 4;
-        // ArranPell, 2026-09-14, after the Phase 35 load-test: the "+" read as too tiny at 16px/SectionFont.
-        private const int HereAddButtonWidth = 22;
         // Mirrors WindowBase2's own private STANDARD_TITLEBAR_HEIGHT -- ConstructWindow's 3-arg overload
         // adds this to the windowRegion height to get the resulting Size.Y, and since Size is now set
         // directly (see ApplyWindowFrame) rather than through ConstructWindow, it has to be added here too.
@@ -82,14 +71,9 @@ namespace Quarry.UserInterface.Windows
         private readonly Dictionary<int, (Panel Row, Label NameLabel, Label ProgressLabel, Label NextLabel, ContextMenuStrip Menu, Image DropEye, Label MoreLabel)> rowControlsById = new Dictionary<int, (Panel, Label, Label, Label, ContextMenuStrip, Image, Label)>();
         private readonly Dictionary<int, string> rowNamesById = new Dictionary<int, string>();
         private readonly Dictionary<int, int> rowTooltipKeys = new Dictionary<int, int>();
-        private readonly List<(Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name)> hereStripRows = new List<(Panel, Label, Label, Label, Label, ContextMenuStrip, string)>();
-        private readonly CancellationTokenSource hereStripCts = new CancellationTokenSource();
         private double nearestRefreshAccumulator;
         private double nearestIdleAccumulator;
         private Vector3 lastNearestPosition;
-        private int hereStripRequestSequence;
-        private int hereStripDividerY;
-        private bool hereStripDividerVisible;
 
         private FlowPanel flowPanel;
         private Label noAchievementsLabel;
@@ -100,7 +84,7 @@ namespace Quarry.UserInterface.Windows
         private Image openQuarryIcon;
         private Label openQuarryLabel;
         private Label menuGlyph;
-        private Label hereStripHeaderLabel;
+        private Quarry.UserInterface.Controls.HereStrip hereStrip;
         private ContextMenuStrip windowMenu;
         private Point windowSize;
         private EventHandler<Blish_HUD.Input.MouseEventArgs> currentNearestWaypointHandler;
@@ -164,10 +148,6 @@ namespace Quarry.UserInterface.Windows
             this.achievementService.ApiAchievementsLoaded += this.AchievementService_ApiAchievementsLoaded;
             this.currentMapService.Changed += this.CurrentMapService_Changed;
             this.markerPackIndexService.Changed += this.MarkerPackIndexService_Changed;
-            this.hereExclusionService.Changed += this.HereExclusionService_Changed;
-            // Phase 56 (review item 11): everything that changes the strip's answer without a map change
-            // or a hide/snooze -- a poll, a tick, the API categories, an alignment, the pack index.
-            this.hereService.CandidatesInvalidated += this.RefreshHereStrip;
 
             this.BuildWindow();
 
@@ -184,14 +164,6 @@ namespace Quarry.UserInterface.Windows
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
             WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this), showLeftAccent: false);
-
-            // Phase 35: the Here strip's top edge -- separates "what you're doing" (targets, above) from
-            // "what you could add" (the strip, below). Only drawn when the strip has content; y is kept
-            // current by RelayoutChildren.
-            if (this.hereStripDividerVisible)
-            {
-                spriteBatch.DrawOnCtrl(this, ContentService.Textures.Pixel, new Rectangle(this.ContentRegion.X, this.hereStripDividerY, this.ContentRegion.Width, HereDividerHeight), UiStyle.CardBorder);
-            }
 
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
@@ -309,7 +281,7 @@ namespace Quarry.UserInterface.Windows
                 var drop = menu.AddMenuItem("Remove from Target List");
                 drop.Click += (s, e) => this.achievementTrackerService.RemoveAchievement(achievementId);
 
-                moreLabel = CreateMoreLabel(row, 16, "More: guide me, show route, remove");
+                moreLabel = UiStyle.CreateMoreLabel(row, 16, "More: guide me, show route, remove");
                 moreLabel.Click += (s, e) =>
                 {
                     guide.Text = this.guidanceService.FocusAchievementId == achievementId ? "Stop guiding" : "Guide me here";
@@ -349,29 +321,9 @@ namespace Quarry.UserInterface.Windows
             this.SortTrackedPanels();
         }
 
-        private static Label CreateMoreLabel(Container parent, int height, string tooltip)
-        {
-            var label = new Label()
-            {
-                Parent = parent,
-                Text = "⋯",
-                Font = UiStyle.SectionFont,
-                Width = RowMenuGlyphWidth,
-                Height = height,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                BasicTooltipText = tooltip,
-            };
-
-            UiStyle.ApplyShadow(label, UiStyle.TextSecondary);
-            return label;
-        }
-
         // "Not started" is a state, not a number -- dim it so it doesn't read as progress.
         private static void ApplyProgressStyle(Label label, int max, double fraction)
             => UiStyle.ApplyShadow(label, max <= 0 ? UiStyle.Rank : fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary);
-
-        private static int MeasureWidth(string text)
-            => string.IsNullOrEmpty(text) ? 0 : (int)Math.Ceiling(UiStyle.BodyFont.MeasureString(text).Width);
 
         // Right-to-left: eye, optional "⋯", progress sized to its own text, then the name takes the rest
         // (re-trimmed from the full name, so widening the window shows more of it).
@@ -390,11 +342,11 @@ namespace Quarry.UserInterface.Windows
 
             if (c.MoreLabel != null)
             {
-                c.MoreLabel.Location = new Point(right - RowMenuGlyphWidth, 1);
+                c.MoreLabel.Location = new Point(right - UiStyle.MenuGlyphWidth, 1);
                 right = c.MoreLabel.Location.X - 2;
             }
 
-            var progressWidth = MeasureWidth(c.ProgressLabel.Text) + 4;
+            var progressWidth = UiStyle.MeasureBodyWidth(c.ProgressLabel.Text) + 4;
             c.ProgressLabel.Width = progressWidth;
             c.ProgressLabel.Location = new Point(right - progressWidth, 2);
 
@@ -537,236 +489,7 @@ namespace Quarry.UserInterface.Windows
             => GameService.Overlay.QueueMainThreadUpdate(gameTime =>
             {
                 this.RefreshNearestObjectives();
-                this.RefreshHereStrip();
             });
-
-        // Hiding something from Quarry's Here tab has to drop it from the strip too, without waiting
-        // for a map change. HereService's own cache was already invalidated by the same event, so this
-        // refetch is cheap.
-        private void HereExclusionService_Changed() => this.RefreshHereStrip();
-
-        // Phase 35: top HereStripCap candidates for the current map, shared with Quarry's Here tab
-        // through HereService's (mapId, max, filter) cache -- pass hereCap.Value, not HereStripCap,
-        // or a second caller asking for a different max would evict the Here tab's cached result on
-        // every map change and vice versa (HereService.cs ~line 157). Sliced down to 3 locally.
-        private void RefreshHereStrip()
-        {
-            var requestId = Interlocked.Increment(ref this.hereStripRequestSequence);
-            var token = this.hereStripCts.Token;
-
-            _ = Task.Run(async () =>
-            {
-                HereResult result;
-
-                try
-                {
-                    result = await this.hereService.GetCandidatesAsync(this.hereCap.Value, token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    // Phase 56 (review item 17): was an unobserved task exception that left the strip stale.
-                    this.logger.Warn(ex, "Here strip: the candidates lookup failed.");
-                    result = null;
-                }
-
-                if (token.IsCancellationRequested || requestId != this.hereStripRequestSequence)
-                {
-                    return;
-                }
-
-                GameService.Overlay.QueueMainThreadUpdate(gameTime => this.RenderHereStrip(result));
-            }, token);
-        }
-
-        // Torn down and rebuilt wholesale on every refresh rather than diffed -- the strip is at most
-        // 3 rows, so this is cheap, and it keeps the "which candidate is in which row" bookkeeping simple.
-        private void RenderHereStrip(HereResult result)
-        {
-            foreach (var controls in this.hereStripRows)
-            {
-                controls.Menu?.Dispose();
-                controls.Row.Dispose();
-            }
-
-            this.hereStripRows.Clear();
-
-            var headerText = this.BuildHereStripHeaderText(result, out var shown);
-
-            this.hereStripHeaderLabel.Visible = headerText != null;
-
-            if (headerText != null)
-            {
-                this.hereStripHeaderLabel.Text = headerText;
-
-                foreach (var candidate in shown)
-                {
-                    this.CreateHereStripRow(candidate);
-                }
-            }
-
-            this.RelayoutChildren();
-        }
-
-        // Product rule: when the data can't answer, say so in one line rather than showing nothing.
-        // Returns null only for NotLoaded, which is the one case the strip collapses to no line at all
-        // -- every other case still shows the header, worded for what happened.
-        private string BuildHereStripHeaderText(HereResult result, out IReadOnlyList<HereCandidate> shown)
-        {
-            shown = Array.Empty<HereCandidate>();
-
-            if (result is null)
-            {
-                return "HERE  couldn't load — try again shortly";
-            }
-
-            if (result.Reason == HereResultReason.NotLoaded)
-            {
-                return null;
-            }
-
-            var mapName = this.currentMapService.MapName ?? "this map";
-
-            if (result.Reason == HereResultReason.NoCategoryForMap)
-            {
-                return $"HERE  {mapName}: no guided achievements yet";
-            }
-
-            if (result.Reason == HereResultReason.NoPermission)
-            {
-                return "HERE  achievement permissions not granted";
-            }
-
-            // HereService doesn't know about the tracked set -- filter here so a candidate you just
-            // targeted leaves the strip immediately rather than waiting for a map change to re-fetch.
-            // From the uncapped ranking (Phase 56, review item 18), so tracking the top N refills the
-            // strip with the next three rather than emptying it.
-            var pool = result.RankedUncapped.Count > 0 ? result.RankedUncapped : result.Candidates;
-            shown = pool.Where(c => !this.achievementTrackerService.IsBeingTracked(c.Achievement.Id)).Take(HereStripCap).ToList();
-
-            var text = shown.Count > 0 || result.FilteredByGuidance == 0
-                ? $"HERE  {mapName} · {shown.Count}"
-                : $"HERE  {mapName} · {result.FilteredByGuidance} filtered by your guidance filter";
-
-            if (result.HiddenCount > 0)
-            {
-                text += $" · {result.HiddenCount} hidden";
-            }
-
-            if (result.Partial)
-            {
-                text += " · partial";
-            }
-
-            return text;
-        }
-
-        private void CreateHereStripRow(HereCandidate candidate)
-        {
-            var achievement = candidate.Achievement;
-            var achievementId = achievement.Id;
-
-            var row = new Panel()
-            {
-                Parent = this,
-                Width = this.ContentRegion.Width - 16,
-                Height = HereRowHeight,
-            };
-
-            var addLabel = new Label()
-            {
-                Parent = row,
-                Text = "+",
-                Width = HereAddButtonWidth,
-                Height = HereRowHeight,
-                Location = new Point(row.ContentRegion.Width - HereAddButtonWidth, 0),
-                Font = UiStyle.NumeralFont,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                BasicTooltipText = "Target this",
-            };
-
-            UiStyle.ApplyShadow(addLabel, UiStyle.NearDone);
-            addLabel.BasicTooltipText = "Add to Target List";
-
-            addLabel.Click += (s, e) =>
-            {
-                if (!this.achievementTrackerService.TrackAchievement(achievementId))
-                {
-                    ScreenNotification.ShowNotification("Target list full");
-                }
-            };
-
-            var progressLabel = new Label()
-            {
-                Parent = row,
-                Text = $"{candidate.Current}/{candidate.Max}",
-                Height = HereRowHeight,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Font = UiStyle.BodyFont,
-            };
-
-            UiStyle.ApplyShadow(progressLabel, candidate.Max > 0 && (double)candidate.Current / candidate.Max >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary);
-
-            var nameLabel = new Label()
-            {
-                Parent = row,
-                Height = HereRowHeight,
-                Location = new Point(4, 0),
-                Font = UiStyle.BodyFont,
-            };
-
-            UiStyle.ApplyTextPrimary(nameLabel);
-
-            void OpenInInspector(object s, Blish_HUD.Input.MouseEventArgs e) => this.inspectorWindowManager.ShowAchievement(achievement);
-            nameLabel.Click += OpenInInspector;
-            progressLabel.Click += OpenInInspector;
-
-            // Same menu the Here card offers where it applies -- Phase 31's exclusion actions. Left-click
-            // "⋯" rather than right-click (Blish UI rule).
-            var menu = new ContextMenuStrip();
-            var notToday = menu.AddMenuItem("Not today");
-            notToday.BasicTooltipText = "Hide from Here until the daily reset (00:00 UTC).";
-            notToday.Click += (s, e) => this.hereExclusionService.Snooze(achievementId);
-
-            var notInterested = menu.AddMenuItem("Not interested");
-            notInterested.BasicTooltipText = "Hide from Here until you un-hide it.";
-            notInterested.Click += (s, e) => this.hereExclusionService.Hide(achievementId);
-
-            var moreLabel = CreateMoreLabel(row, HereRowHeight, "More: hide for today, hide for good");
-            moreLabel.Click += (s, e) => menu.Show(GameService.Input.Mouse.Position);
-
-            var controls = (row, nameLabel, progressLabel, addLabel, moreLabel, menu, achievement.Name.Trim());
-            this.hereStripRows.Add(controls);
-            LayoutHereStripRow(controls);
-        }
-
-        private static void LayoutHereStripRow((Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name) c)
-        {
-            c.AddLabel.Location = new Point(c.Row.ContentRegion.Width - HereAddButtonWidth, 0);
-            c.MoreLabel.Location = new Point(c.AddLabel.Location.X - RowMenuGlyphWidth - 2, 0);
-            var progressWidth = MeasureWidth(c.ProgressLabel.Text) + 4;
-            c.ProgressLabel.Width = progressWidth;
-            c.ProgressLabel.Location = new Point(c.MoreLabel.Location.X - progressWidth - 2, 0);
-            var nameWidth = Math.Max(c.ProgressLabel.Location.X - 10, 20);
-            c.NameLabel.Width = nameWidth;
-            c.NameLabel.Text = StringUtils.TrimNameToWidth(c.Name, nameWidth);
-        }
-
-        // Height of the Here strip's reserved band -- divider, header and however many rows are showing
-        // -- 0 when the header itself is hidden (the NotLoaded case). Called from both RelayoutChildren
-        // (every layout pass) and ComputeDefaultContentHeight (the window's very first size).
-        private int HereStripContentHeight()
-        {
-            if (this.hereStripHeaderLabel is null || !this.hereStripHeaderLabel.Visible)
-            {
-                return 0;
-            }
-
-            return HereDividerHeight + HereStripPadding + HereHeaderHeight + (this.hereStripRows.Count * HereRowHeight);
-        }
 
         public override void UpdateContainer(GameTime gameTime)
         {
@@ -841,7 +564,7 @@ namespace Quarry.UserInterface.Windows
             }
 
             var summaryHeight = this.sessionSummaryLabel.Visible ? SummaryRowHeight : 0;
-            var contentHeight = NearestStripHeight + rowsHeight + this.HereStripContentHeight() + summaryHeight + 6;
+            var contentHeight = NearestStripHeight + rowsHeight + (this.hereStrip?.ContentHeight ?? 0) + summaryHeight + 6;
             // The frame above and below ContentRegion, read off the window rather than assumed (it is
             // 59px here, not the 40px title bar alone).
             var chrome = this.Size.Y - this.ContentRegion.Height;
@@ -1090,7 +813,6 @@ namespace Quarry.UserInterface.Windows
             this.RelayoutChildren();
             this.SortTrackedPanels();
             this.RefreshNearestObjectives();
-            this.RefreshHereStrip();
         }
 
         private void AchievementTrackerService_AchievementTracked(int achievementId)
@@ -1113,7 +835,6 @@ namespace Quarry.UserInterface.Windows
 
             this.CreateRow(achievementId);
             this.RelayoutChildren();
-            this.RefreshHereStrip();
         }
 
         private void BuildWindow()
@@ -1251,15 +972,14 @@ namespace Quarry.UserInterface.Windows
 
             this.UpdateSessionSummaryLabel();
 
-            this.hereStripHeaderLabel = new Label()
+            // Top three Here candidates for this map, under the targets. Its own control: it has its
+            // own data source (HereService) and refresh cycle; it says when its height changes.
+            this.hereStrip = new Quarry.UserInterface.Controls.HereStrip(this.achievementTrackerService, this.inspectorWindowManager, this.currentMapService, this.hereService, this.hereExclusionService, this.hereCap, this.logger)
             {
                 Parent = this,
-                Font = UiStyle.SectionFont,
-                Height = HereHeaderHeight,
-                Visible = false,
             };
 
-            UiStyle.ApplyShadow(this.hereStripHeaderLabel, UiStyle.Accent);
+            this.hereStrip.ContentHeightChanged += this.RelayoutChildren;
 
             this.flowPanel = new FlowPanel()
             {
@@ -1297,7 +1017,7 @@ namespace Quarry.UserInterface.Windows
 
             UiStyle.ApplyShadow(this.noAchievementsLabel, UiStyle.TextMuted);
 
-            this.RefreshHereStrip();
+            this.hereStrip.Refresh();
         }
 
         // Phase 35: one function over the elements actually showing, rather than the constant-ish shape
@@ -1312,11 +1032,11 @@ namespace Quarry.UserInterface.Windows
             var rowCount = Math.Max(this.achievementTrackerService.ActiveAchievements.Count, CompactMinRows);
             var rowsHeight = rowCount * (RowHeight + 4);
 
-            // The Here strip hasn't loaded yet at this point in construction (HereStripContentHeight
-            // returns 0 until hereStripHeaderLabel exists) and the session line reads the same underlying
+            // The Here strip hasn't loaded yet at this point in construction (ContentHeight is 0
+            // until its first result) and the session line reads the same underlying
             // service call UpdateSessionSummaryLabel uses -- both read as "not showing yet" here, which is
             // correct: this height is only ever used once, before either has had a chance to appear.
-            var hereStripHeight = this.HereStripContentHeight();
+            var hereStripHeight = this.hereStrip?.ContentHeight ?? 0;
             var summaryHeight = this.sessionSummaryService.GetSummaryLine() != null ? SummaryRowHeight : 0;
 
             return NearestStripHeight + rowsHeight + hereStripHeight + summaryHeight;
@@ -1339,7 +1059,7 @@ namespace Quarry.UserInterface.Windows
             // Top-down: targets, then the Here strip right under them, then the session line. A window
             // taller than that (the user dragged it) just has room left at the bottom; a shorter one
             // scrolls the targets.
-            var hereStripHeight = this.HereStripContentHeight();
+            var hereStripHeight = this.hereStrip?.ContentHeight ?? 0;
             var summaryHeight = this.sessionSummaryLabel.Visible ? SummaryRowHeight : 0;
             var available = Math.Max(this.ContentRegion.Height - NearestStripHeight - hereStripHeight - summaryHeight, 0);
             var flowHeight = Math.Min(this.RowsContentHeight(), available);
@@ -1350,31 +1070,13 @@ namespace Quarry.UserInterface.Windows
 
             var y = NearestStripHeight + flowHeight;
 
-            if (hereStripHeight > 0)
+            if (this.hereStrip != null)
             {
-                this.hereStripDividerY = this.ContentRegion.Y + y;
-                this.hereStripDividerVisible = true;
-
-                var rowY = y + HereDividerHeight + HereStripPadding;
-
-                this.hereStripHeaderLabel.Location = new Point(4, rowY);
-                this.hereStripHeaderLabel.Width = this.ContentRegion.Width - 8;
-                rowY += HereHeaderHeight;
-
-                foreach (var controls in this.hereStripRows)
-                {
-                    controls.Row.Location = new Point(8, rowY);
-                    controls.Row.Width = this.ContentRegion.Width - 16;
-                    LayoutHereStripRow(controls);
-                    rowY += HereRowHeight;
-                }
-
-                y += hereStripHeight;
+                this.hereStrip.Location = new Point(0, y);
+                this.hereStrip.Width = this.ContentRegion.Width;
             }
-            else
-            {
-                this.hereStripDividerVisible = false;
-            }
+
+            y += hereStripHeight;
 
             this.sessionSummaryLabel.Width = this.ContentRegion.Width;
             this.sessionSummaryLabel.Location = new Point(0, y);
@@ -1495,19 +1197,9 @@ namespace Quarry.UserInterface.Windows
             this.achievementService.ApiAchievementsLoaded -= this.AchievementService_ApiAchievementsLoaded;
             this.currentMapService.Changed -= this.CurrentMapService_Changed;
             this.markerPackIndexService.Changed -= this.MarkerPackIndexService_Changed;
-            this.hereExclusionService.Changed -= this.HereExclusionService_Changed;
-            this.hereService.CandidatesInvalidated -= this.RefreshHereStrip;
             this.guidanceService.Changed -= this.GuidanceService_Changed;
 
-            this.hereStripCts.Cancel();
-            this.hereStripCts.Dispose();
-
             foreach (var entry in this.rowControlsById.Values)
-            {
-                entry.Menu?.Dispose();
-            }
-
-            foreach (var entry in this.hereStripRows)
             {
                 entry.Menu?.Dispose();
             }
@@ -1520,7 +1212,7 @@ namespace Quarry.UserInterface.Windows
             }
 
             this.trackedAchievements.Clear();
-            this.hereStripRows.Clear();
+            this.hereStrip?.Dispose();
 
             this.flowPanel.Dispose();
 
