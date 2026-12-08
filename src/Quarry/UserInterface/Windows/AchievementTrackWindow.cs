@@ -1,4 +1,4 @@
-using Blish_HUD;
+﻿using Blish_HUD;
 using Blish_HUD.Controls;
 using Blish_HUD.Modules.Managers;
 using Blish_HUD.Settings;
@@ -23,6 +23,11 @@ namespace Quarry.UserInterface.Windows
     public class AchievementTrackWindow : WindowBase2
     {
         private const int RowHeight = 40;
+        // A target with nothing to say about this map (no route, no area) drops its second line.
+        private const int CompactRowHeight = 22;
+        private const int RowMenuGlyphWidth = 16;
+        // The window grows to fit its rows, up to this share of the screen, then scrolls.
+        private const float MaxScreenHeightFraction = 0.7f;
         // Phase 35: 22 -> 28, to give the now-20px icons (was 16) room to re-centre at y=4.
         private const int NearestStripHeight = 28;
         private const int SummaryRowHeight = 18;
@@ -67,8 +72,9 @@ namespace Quarry.UserInterface.Windows
         private readonly Action openOverview;
         private readonly Texture2D texture;
         private readonly Dictionary<int, Panel> trackedAchievements = new Dictionary<int, Panel>();
-        private readonly Dictionary<int, (Panel Row, Label NameLabel, Label ProgressLabel, Label NextLabel, ContextMenuStrip Menu, Image DropEye)> rowControlsById = new Dictionary<int, (Panel, Label, Label, Label, ContextMenuStrip, Image)>();
-        private readonly List<(Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, ContextMenuStrip Menu)> hereStripRows = new List<(Panel, Label, Label, Label, ContextMenuStrip)>();
+        private readonly Dictionary<int, (Panel Row, Label NameLabel, Label ProgressLabel, Label NextLabel, ContextMenuStrip Menu, Image DropEye, Label MoreLabel)> rowControlsById = new Dictionary<int, (Panel, Label, Label, Label, ContextMenuStrip, Image, Label)>();
+        private readonly Dictionary<int, string> rowNamesById = new Dictionary<int, string>();
+        private readonly List<(Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name)> hereStripRows = new List<(Panel, Label, Label, Label, Label, ContextMenuStrip, string)>();
         private readonly CancellationTokenSource hereStripCts = new CancellationTokenSource();
         private double nearestRefreshAccumulator;
         private int hereStripRequestSequence;
@@ -81,6 +87,7 @@ namespace Quarry.UserInterface.Windows
         private Label nearestStripLabel;
         private Image nearestWaypointIcon;
         private Image openQuarryIcon;
+        private Label openQuarryLabel;
         private Label menuGlyph;
         private Label hereStripHeaderLabel;
         private ContextMenuStrip windowMenu;
@@ -228,9 +235,8 @@ namespace Quarry.UserInterface.Windows
                 Parent = row,
                 Width = DropEyeSize,
                 Height = DropEyeSize,
-                Location = new Point(row.ContentRegion.Width - DropEyeSize, (RowHeight / 2 - DropEyeSize) / 2),
                 Texture = this.contentsManager.GetTexture("track_enabled.png"),
-                BasicTooltipText = "Drop this",
+                BasicTooltipText = "Remove from Target List",
             };
 
             dropEye.Click += (s, e) => this.achievementTrackerService.RemoveAchievement(achievementId);
@@ -239,22 +245,16 @@ namespace Quarry.UserInterface.Windows
             {
                 Parent = row,
                 Text = progress.Text ?? string.Empty,
-                Width = 76,
                 Height = 16,
-                Location = new Point(dropEye.Location.X - 80, 2),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Font = UiStyle.BodyFont,
             };
 
-            UiStyle.ApplyShadow(progressLabel, progress.Fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary);
-
-            var nameWidth = Math.Max(progressLabel.Location.X - 8, 20);
+            ApplyProgressStyle(progressLabel, progress.Max, progress.Fraction);
 
             var nameLabel = new Label()
             {
                 Parent = row,
-                Text = StringUtils.TrimNameToWidth(achievement.Name.Trim(), nameWidth),
-                Width = nameWidth,
                 Height = 16,
                 Location = new Point(4, 2),
                 Font = UiStyle.BodyFont,
@@ -265,14 +265,27 @@ namespace Quarry.UserInterface.Windows
             var nextLabel = new Label()
             {
                 Parent = row,
-                Width = row.ContentRegion.Width - 8,
                 Height = 16,
                 Location = new Point(4, 20),
                 Font = UiStyle.BodyFont,
             };
 
-            var menu = this.BuildRowMenu(achievementId);
-            row.Menu = menu;
+            // Blish UI rule: no right-click menus. The extra actions sit behind a left-click "⋯", and
+            // only when there is more than the eye already does.
+            ContextMenuStrip menu = null;
+            Label moreLabel = null;
+
+            if (this.huntService.CanPeek && this.nearestObjectiveService.HasAnyObjectives(achievementId))
+            {
+                menu = new ContextMenuStrip();
+                var peek = menu.AddMenuItem("Show route in Pathing");
+                peek.Click += (s, e) => this.huntService.Peek(achievementId);
+                var drop = menu.AddMenuItem("Remove from Target List");
+                drop.Click += (s, e) => this.achievementTrackerService.RemoveAchievement(achievementId);
+
+                moreLabel = CreateMoreLabel(row, 16, "More: show route, remove");
+                moreLabel.Click += (s, e) => menu.Show(GameService.Input.Mouse.Position);
+            }
 
             // Load-test 2026-09-13: wiring Click on the row *and* on dropEye (which sits on top of it)
             // fired both handlers for one click on the eye -- dropped the achievement and then opened it
@@ -284,28 +297,67 @@ namespace Quarry.UserInterface.Windows
             nextLabel.Click += OpenInInspector;
 
             this.trackedAchievements.Add(achievementId, row);
-            this.rowControlsById[achievementId] = (row, nameLabel, progressLabel, nextLabel, menu, dropEye);
+            this.rowNamesById[achievementId] = achievement.Name.Trim();
+            this.rowControlsById[achievementId] = (row, nameLabel, progressLabel, nextLabel, menu, dropEye, moreLabel);
 
+            this.LayoutRow(achievementId);
             this.RefreshNearestForAchievement(achievementId);
             this.SortTrackedPanels();
         }
 
-        // Right-click (or the row's own Menu, same control) -- "the same menu the Here card has where it
-        // applies": Drop, and Show route in Pathing when hunt mode can peek this achievement's route.
-        private ContextMenuStrip BuildRowMenu(int achievementId)
+        private static Label CreateMoreLabel(Container parent, int height, string tooltip)
         {
-            var menu = new ContextMenuStrip();
-
-            var drop = menu.AddMenuItem("Drop");
-            drop.Click += (s, e) => this.achievementTrackerService.RemoveAchievement(achievementId);
-
-            if (this.huntService.CanPeek && this.nearestObjectiveService.HasAnyObjectives(achievementId))
+            var label = new Label()
             {
-                var peek = menu.AddMenuItem("Show route in Pathing");
-                peek.Click += (s, e) => this.huntService.Peek(achievementId);
+                Parent = parent,
+                Text = "⋯",
+                Font = UiStyle.SectionFont,
+                Width = RowMenuGlyphWidth,
+                Height = height,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                BasicTooltipText = tooltip,
+            };
+
+            UiStyle.ApplyShadow(label, UiStyle.TextSecondary);
+            return label;
+        }
+
+        // "Not started" is a state, not a number -- dim it so it doesn't read as progress.
+        private static void ApplyProgressStyle(Label label, int max, double fraction)
+            => UiStyle.ApplyShadow(label, max <= 0 ? UiStyle.Rank : fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary);
+
+        private static int MeasureWidth(string text)
+            => string.IsNullOrEmpty(text) ? 0 : (int)Math.Ceiling(UiStyle.BodyFont.MeasureString(text).Width);
+
+        // Right-to-left: eye, optional "⋯", progress sized to its own text, then the name takes the rest
+        // (re-trimmed from the full name, so widening the window shows more of it).
+        private void LayoutRow(int achievementId)
+        {
+            if (!this.rowControlsById.TryGetValue(achievementId, out var c))
+            {
+                return;
             }
 
-            return menu;
+            c.Row.Width = this.flowPanel.ContentRegion.Width - 16;
+            var right = c.Row.ContentRegion.Width;
+
+            c.DropEye.Location = new Point(right - DropEyeSize, (20 - DropEyeSize) / 2 + 1);
+            right = c.DropEye.Location.X - 4;
+
+            if (c.MoreLabel != null)
+            {
+                c.MoreLabel.Location = new Point(right - RowMenuGlyphWidth, 1);
+                right = c.MoreLabel.Location.X - 2;
+            }
+
+            var progressWidth = MeasureWidth(c.ProgressLabel.Text) + 4;
+            c.ProgressLabel.Width = progressWidth;
+            c.ProgressLabel.Location = new Point(right - progressWidth, 2);
+
+            var nameWidth = Math.Max(c.ProgressLabel.Location.X - 10, 20);
+            c.NameLabel.Width = nameWidth;
+            c.NameLabel.Text = StringUtils.TrimNameToWidth(this.rowNamesById.TryGetValue(achievementId, out var name) ? name : string.Empty, nameWidth);
+            c.NextLabel.Width = c.Row.ContentRegion.Width - 8;
         }
 
         // Same ordering AchievementItemOverview uses for its "Nearest to done" mode: never-started
@@ -401,7 +453,8 @@ namespace Quarry.UserInterface.Windows
 
                 var progress = AchievementProgress.Get(this.achievementService, achievement);
                 rowControls.ProgressLabel.Text = progress.Text ?? string.Empty;
-                UiStyle.ApplyShadow(rowControls.ProgressLabel, progress.Fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary);
+                ApplyProgressStyle(rowControls.ProgressLabel, progress.Max, progress.Fraction);
+                this.LayoutRow(achievementId);
             }
         }
 
@@ -562,6 +615,7 @@ namespace Quarry.UserInterface.Windows
             };
 
             UiStyle.ApplyShadow(addLabel, UiStyle.NearDone);
+            addLabel.BasicTooltipText = "Add to Target List";
 
             addLabel.Click += (s, e) =>
             {
@@ -575,22 +629,16 @@ namespace Quarry.UserInterface.Windows
             {
                 Parent = row,
                 Text = $"{candidate.Current}/{candidate.Max}",
-                Width = 60,
                 Height = HereRowHeight,
-                Location = new Point(addLabel.Location.X - 64, 0),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Font = UiStyle.BodyFont,
             };
 
             UiStyle.ApplyShadow(progressLabel, candidate.Max > 0 && (double)candidate.Current / candidate.Max >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary);
 
-            var nameWidth = Math.Max(progressLabel.Location.X - 8, 20);
-
             var nameLabel = new Label()
             {
                 Parent = row,
-                Text = StringUtils.TrimNameToWidth(achievement.Name.Trim(), nameWidth),
-                Width = nameWidth,
                 Height = HereRowHeight,
                 Location = new Point(4, 0),
                 Font = UiStyle.BodyFont,
@@ -602,7 +650,8 @@ namespace Quarry.UserInterface.Windows
             nameLabel.Click += OpenInInspector;
             progressLabel.Click += OpenInInspector;
 
-            // Same menu the Here card offers where it applies -- Phase 31's exclusion actions.
+            // Same menu the Here card offers where it applies -- Phase 31's exclusion actions. Left-click
+            // "⋯" rather than right-click (Blish UI rule).
             var menu = new ContextMenuStrip();
             var notToday = menu.AddMenuItem("Not today");
             notToday.BasicTooltipText = "Hide from Here until the daily reset (00:00 UTC).";
@@ -612,9 +661,24 @@ namespace Quarry.UserInterface.Windows
             notInterested.BasicTooltipText = "Hide from Here until you un-hide it.";
             notInterested.Click += (s, e) => this.hereExclusionService.Hide(achievementId);
 
-            row.Menu = menu;
+            var moreLabel = CreateMoreLabel(row, HereRowHeight, "More: hide for today, hide for good");
+            moreLabel.Click += (s, e) => menu.Show(GameService.Input.Mouse.Position);
 
-            this.hereStripRows.Add((row, nameLabel, progressLabel, addLabel, menu));
+            var controls = (row, nameLabel, progressLabel, addLabel, moreLabel, menu, achievement.Name.Trim());
+            this.hereStripRows.Add(controls);
+            LayoutHereStripRow(controls);
+        }
+
+        private static void LayoutHereStripRow((Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name) c)
+        {
+            c.AddLabel.Location = new Point(c.Row.ContentRegion.Width - HereAddButtonWidth, 0);
+            c.MoreLabel.Location = new Point(c.AddLabel.Location.X - RowMenuGlyphWidth - 2, 0);
+            var progressWidth = MeasureWidth(c.ProgressLabel.Text) + 4;
+            c.ProgressLabel.Width = progressWidth;
+            c.ProgressLabel.Location = new Point(c.MoreLabel.Location.X - progressWidth - 2, 0);
+            var nameWidth = Math.Max(c.ProgressLabel.Location.X - 10, 20);
+            c.NameLabel.Width = nameWidth;
+            c.NameLabel.Text = StringUtils.TrimNameToWidth(c.Name, nameWidth);
         }
 
         // Height of the Here strip's reserved band -- divider, header and however many rows are showing
@@ -641,6 +705,8 @@ namespace Quarry.UserInterface.Windows
                 return;
             }
 
+            this.FitHeightToContent();
+
             this.nearestRefreshAccumulator += gameTime.ElapsedGameTime.TotalSeconds;
             if (this.nearestRefreshAccumulator < NearestRefreshIntervalSeconds)
             {
@@ -649,6 +715,40 @@ namespace Quarry.UserInterface.Windows
 
             this.nearestRefreshAccumulator = 0;
             this.RefreshNearestObjectives();
+        }
+
+        // The window's height follows what it shows, so the Here strip sits right under the targets
+        // instead of pinned to the bottom of a tall, mostly empty window. Width stays the user's.
+        private void FitHeightToContent()
+        {
+            if (this.flowPanel is null || this.Dragging)
+            {
+                return;
+            }
+
+            var rowsHeight = 0;
+
+            if (this.trackedAchievements.Count == 0)
+            {
+                rowsHeight = 44;
+            }
+            else
+            {
+                foreach (var row in this.trackedAchievements.Values)
+                {
+                    rowsHeight += row.Height + 4;
+                }
+            }
+
+            var summaryHeight = this.sessionSummaryLabel.Visible ? SummaryRowHeight : 0;
+            var contentHeight = NearestStripHeight + rowsHeight + this.HereStripContentHeight() + summaryHeight + 6;
+            var maxHeight = (int)(GameService.Graphics.SpriteScreen.Height * MaxScreenHeightFraction);
+            var target = Math.Min(Math.Max(contentHeight + WindowTitleBarHeight, MinWindowHeight), Math.Max(maxHeight, MinWindowHeight));
+
+            if (Math.Abs(this.Size.Y - target) > 1)
+            {
+                this.Size = new Point(this.Size.X, target);
+            }
         }
 
         // Also finds the single closest remaining objective across every target for the Nearest strip --
@@ -688,7 +788,9 @@ namespace Quarry.UserInterface.Windows
             if (this.achievementService.PlayerAchievements is null)
             {
                 rowControls.NextLabel.Text = "Loading achievement data…";
+                UiStyle.ApplyShadow(rowControls.NextLabel, UiStyle.Rank);
                 rowControls.NextLabel.BasicTooltipText = null;
+                SetRowCompact(rowControls.Row, rowControls.NextLabel, false);
                 return null;
             }
 
@@ -699,10 +801,13 @@ namespace Quarry.UserInterface.Windows
 
             if (top is null)
             {
+                // Most targets have nothing on most maps; saying "no route" on every row was noise.
                 var guidance = this.nearestObjectiveService.GetGuidance(achievementId, mapId);
-                rowControls.NextLabel.Text = guidance.Tier == GuidanceTier.Area ? "somewhere on this map" : "no route on this map";
+                var isArea = guidance.Tier == GuidanceTier.Area;
+                rowControls.NextLabel.Text = isArea ? "somewhere on this map" : string.Empty;
                 UiStyle.ApplyShadow(rowControls.NextLabel, UiStyle.Rank);
                 rowControls.NextLabel.BasicTooltipText = null;
+                SetRowCompact(rowControls.Row, rowControls.NextLabel, !isArea);
             }
             else
             {
@@ -711,9 +816,21 @@ namespace Quarry.UserInterface.Windows
                 rowControls.NextLabel.Text = $"{StringUtils.TrimNameToWidth(top.Name, nameWidth)}{suffix}";
                 UiStyle.ApplyTextPrimary(rowControls.NextLabel);
                 rowControls.NextLabel.BasicTooltipText = AchievementProgress.FormatNearestText(nearest);
+                SetRowCompact(rowControls.Row, rowControls.NextLabel, false);
             }
 
             return top;
+        }
+
+        private static void SetRowCompact(Panel row, Label nextLabel, bool compact)
+        {
+            nextLabel.Visible = !compact;
+            var height = compact ? CompactRowHeight : RowHeight;
+
+            if (row.Height != height)
+            {
+                row.Height = height;
+            }
         }
 
         private void UpdateNearestStrip(RemainingObjective objective, int achievementId)
@@ -722,10 +839,14 @@ namespace Quarry.UserInterface.Windows
             {
                 this.nearestStripLabel.Visible = false;
                 this.nearestWaypointIcon.Visible = false;
+                this.openQuarryIcon.Visible = false;
+                this.openQuarryLabel.Visible = true;
                 return;
             }
 
             this.nearestStripLabel.Visible = true;
+            this.openQuarryIcon.Visible = true;
+            this.openQuarryLabel.Visible = false;
             var suffix = objective.GroundDistanceOnly ? $" · ~{objective.DistanceMetres:F0} m" : $" · {objective.DistanceMetres:F0} m";
             this.nearestStripLabel.Text = $"NEAREST  {objective.Name}{suffix}";
 
@@ -767,6 +888,7 @@ namespace Quarry.UserInterface.Windows
             }
 
             _ = this.rowControlsById.Remove(achievement);
+            _ = this.rowNamesById.Remove(achievement);
 
             if (this.trackedAchievements.Count == 0)
             {
@@ -864,10 +986,27 @@ namespace Quarry.UserInterface.Windows
                 Location = new Point(this.ContentRegion.Width - 46, 4),
                 Texture = this.contentsManager.GetTexture("achievement_icon.png"),
                 Tint = UiStyle.NearDone,
-                BasicTooltipText = "Open Quarry",
+                BasicTooltipText = "Open Quarry (all achievements)",
             };
 
             this.openQuarryIcon.Click += (s, e) => this.openOverview();
+
+            // With no nearest objective the top band is empty, and a lone icon there read as stray
+            // decoration -- say what it does instead.
+            this.openQuarryLabel = new Label()
+            {
+                Parent = this,
+                Text = "Open Quarry",
+                Location = new Point(4, 0),
+                AutoSizeWidth = true,
+                Height = NearestStripHeight,
+                Font = UiStyle.SectionFont,
+                BasicTooltipText = "Browse all achievements",
+            };
+
+            UiStyle.ApplyShadow(this.openQuarryLabel, UiStyle.NearDone);
+            this.openQuarryLabel.Click += (s, e) => this.openOverview();
+            this.openQuarryIcon.Visible = false;
 
             this.menuGlyph = new Label()
             {
@@ -881,6 +1020,7 @@ namespace Quarry.UserInterface.Windows
             };
 
             UiStyle.ApplyShadow(this.menuGlyph, UiStyle.TextSecondary);
+            this.menuGlyph.BasicTooltipText = "More: open Quarry, reload, save";
 
             this.windowMenu = new ContextMenuStrip();
             var openQuarry = this.windowMenu.AddMenuItem("Open Quarry");
@@ -1033,10 +1173,7 @@ namespace Quarry.UserInterface.Windows
                 {
                     controls.Row.Location = new Point(8, y);
                     controls.Row.Width = this.ContentRegion.Width - 16;
-                    controls.AddLabel.Location = new Point(controls.Row.ContentRegion.Width - HereAddButtonWidth, 0);
-                    controls.ProgressLabel.Location = new Point(controls.AddLabel.Location.X - 64, 0);
-                    var rowNameWidth = Math.Max(controls.ProgressLabel.Location.X - 8, 20);
-                    controls.NameLabel.Width = rowNameWidth;
+                    LayoutHereStripRow(controls);
                     y += HereRowHeight;
                 }
             }
@@ -1057,15 +1194,9 @@ namespace Quarry.UserInterface.Windows
             // row's *original* width and never moved when the row was later resized here -- on a
             // narrower row it ended up sitting over ground the row itself still claimed for its own
             // Click, so one click on the eye fired both the drop and the row's "open" handler.
-            foreach (var controls in this.rowControlsById.Values)
+            foreach (var achievementId in this.rowControlsById.Keys)
             {
-                controls.Row.Width = this.flowPanel.ContentRegion.Width - 16;
-                controls.DropEye.Location = new Point(controls.Row.ContentRegion.Width - DropEyeSize, (RowHeight / 2 - DropEyeSize) / 2);
-                controls.ProgressLabel.Location = new Point(controls.DropEye.Location.X - 80, 2);
-
-                var nameWidth = Math.Max(controls.ProgressLabel.Location.X - 8, 20);
-                controls.NameLabel.Width = nameWidth;
-                controls.NextLabel.Width = controls.Row.ContentRegion.Width - 8;
+                this.LayoutRow(achievementId);
             }
         }
 
