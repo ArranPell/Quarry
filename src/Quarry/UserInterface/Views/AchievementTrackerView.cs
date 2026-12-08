@@ -47,11 +47,15 @@ namespace Quarry.UserInterface.Views
         protected override void Build(Container buildPanel)
         {
             const int trackedWindowButtonWidth = 110;
+            // A bit wider than Blish's standard menu, and the menu itself stops short of the panel's
+            // scrollbar, which otherwise draws over the end of every name.
+            const int scrollbarAllowance = 16;
+            var menuWidth = Panel.MenuStandard.Size.X + 30;
 
             this.searchBar = new TextBox()
             {
                 PlaceholderText = "Search...",
-                Width = Panel.MenuStandard.Size.X - trackedWindowButtonWidth - 5,
+                Width = menuWidth - trackedWindowButtonWidth - 5,
                 Parent = buildPanel,
             };
 
@@ -72,7 +76,7 @@ namespace Quarry.UserInterface.Views
             {
                 Title = "Achievements",
                 ShowBorder = true,
-                Width = Panel.MenuStandard.Size.X,
+                Width = menuWidth,
                 Height = buildPanel.ContentRegion.Height - this.searchBar.Height - 10,
                 Location = new Point(0, this.searchBar.Height + 10),
                 Parent = buildPanel,
@@ -81,7 +85,7 @@ namespace Quarry.UserInterface.Views
 
             this.menu = new Menu()
             {
-                Size = menuPanel.ContentRegion.Size,
+                Size = new Point(menuPanel.ContentRegion.Width - scrollbarAllowance, menuPanel.ContentRegion.Height),
                 MenuItemHeight = 40,
                 CanSelect = true,
                 Parent = menuPanel,
@@ -168,7 +172,8 @@ namespace Quarry.UserInterface.Views
                 {
                     var innerMenuItem = new MenuItem(category.Name, this.textureService.GetTexture(category.Icon))
                     {
-                        Parent = menuItem
+                        Parent = menuItem,
+                        BasicTooltipText = category.Name,
                     };
 
                     innerMenuItem.ItemSelected += (sender, e) =>
