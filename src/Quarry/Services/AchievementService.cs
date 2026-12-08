@@ -848,9 +848,17 @@ namespace Quarry.Services
 
         private bool IsCompleteFromBits(int achievementId, AccountAchievement achievement)
         {
-            if (!this.ManualCompletedAchievements.TryGetValue(achievementId, out var manualBits) || manualBits.Count == 0)
+            HashSet<int> manualBits;
+
+            // The poll edits these lists on a pool thread under this lock; read a copy under it too.
+            lock (this.ManualCompletedSync)
             {
-                return false;
+                if (!this.ManualCompletedAchievements.TryGetValue(achievementId, out var bits) || bits.Count == 0)
+                {
+                    return false;
+                }
+
+                manualBits = new HashSet<int>(bits);
             }
 
             // The total bit count only comes from the API's achievement record; with no record we can't
@@ -888,12 +896,9 @@ namespace Quarry.Services
                 return false;
             }
 
-            if (this.ManualCompletedAchievements.TryGetValue(achievementId, out var manualAchievement))
+            if (this.IsManuallyTicked(achievementId, bitIndex))
             {
-                if (manualAchievement.Contains(bitIndex))
-                {
-                    return true;
-                }
+                return true;
             }
 
             return this.PlayerAchievementsById.TryGetValue(achievementId, out var achievement) && (achievement.Bits?.Contains(bitIndex) ?? false);
@@ -908,12 +913,20 @@ namespace Quarry.Services
                 return false;
             }
 
-            if (this.ManualCompletedAchievements.TryGetValue(achievementId, out var manualAchievement) && manualAchievement.Contains(bit))
+            if (this.IsManuallyTicked(achievementId, bit))
             {
                 return true;
             }
 
             return this.PlayerAchievementsById.TryGetValue(achievementId, out var achievement) && (achievement.Bits?.Contains(bit) ?? false);
+        }
+
+        private bool IsManuallyTicked(int achievementId, int bit)
+        {
+            lock (this.ManualCompletedSync)
+            {
+                return this.ManualCompletedAchievements.TryGetValue(achievementId, out var bits) && bits.Contains(bit);
+            }
         }
 
         public async Task LoadPlayerAchievements(bool forceRefresh = false, CancellationToken cancellationToken = default)
