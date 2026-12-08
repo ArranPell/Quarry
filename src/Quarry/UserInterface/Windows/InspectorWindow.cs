@@ -49,6 +49,8 @@ namespace Quarry.UserInterface.Windows
         private readonly IFormattedLabelHtmlService formattedLabelHtmlService;
         private readonly IExternalImageService externalImageService;
         private readonly IAchievementTrackerService achievementTrackerService;
+        private readonly IGuidanceService guidanceService;
+        private int? actionBit;
         private readonly IInspectorWindowManager manager;
 
         private AchievementTableEntry achievement;
@@ -76,6 +78,7 @@ namespace Quarry.UserInterface.Windows
             IFormattedLabelHtmlService formattedLabelHtmlService,
             IExternalImageService externalImageService,
             IAchievementTrackerService achievementTrackerService,
+            IGuidanceService guidanceService,
             IInspectorWindowManager manager,
             bool isDefault)
         {
@@ -88,6 +91,7 @@ namespace Quarry.UserInterface.Windows
             this.formattedLabelHtmlService = formattedLabelHtmlService;
             this.externalImageService = externalImageService;
             this.achievementTrackerService = achievementTrackerService;
+            this.guidanceService = guidanceService;
             this.manager = manager;
 
             var texture = contentsManager.GetTexture("window_blank.png");
@@ -298,6 +302,7 @@ namespace Quarry.UserInterface.Windows
                 label.Parent = this.contentPanel;
             }
 
+            this.actionBit = null;
             this.BuildNextLine(bitIndex: null);
             this.BuildActions(entryLink: null);
         }
@@ -393,6 +398,7 @@ namespace Quarry.UserInterface.Windows
             };
             _ = this.PopulateHunterNotes(hunterNotesPanel, this.achievement.Id, index, contentWidth);
 
+            this.actionBit = bitIndex;
             this.BuildNextLine(bitIndex);
             this.BuildTickToggle(index, bitIndex);
             this.BuildActions(entry.Link);
@@ -950,6 +956,41 @@ namespace Quarry.UserInterface.Windows
 
                     _ = Blish_HUD.ClipboardUtil.WindowsClipboardService.SetTextAsync(suggestion.Code);
                     ScreenNotification.ShowNotification(suggestion.Name is null ? "Waypoint copied" : $"Copied {suggestion.Name}");
+                };
+            }
+
+            // Points the Target List strip and the on-screen arrow at this achievement (or this step);
+            // when the step is done the guide moves on to the achievement's next nearest one.
+            if (this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
+            {
+                var achievementId = this.achievement.Id;
+                var bit = this.actionBit;
+                bool IsGuiding() => this.guidanceService.FocusAchievementId == achievementId
+                    && (!bit.HasValue || this.guidanceService.FocusBit == bit);
+
+                var guideButton = new StandardButton
+                {
+                    Parent = actionsPanel,
+                    Text = IsGuiding() ? "Stop guiding" : "Guide me",
+                    Width = 100,
+                    Height = 26,
+                    BasicTooltipText = bit.HasValue
+                        ? "Point the Target List and on-screen arrow at this step"
+                        : "Point the Target List and on-screen arrow at this achievement's nearest step",
+                };
+
+                guideButton.Click += (s, e) =>
+                {
+                    if (IsGuiding())
+                    {
+                        this.guidanceService.ClearFocus();
+                        guideButton.Text = "Guide me";
+                    }
+                    else
+                    {
+                        this.guidanceService.Focus(achievementId, bit);
+                        guideButton.Text = "Stop guiding";
+                    }
                 };
             }
 

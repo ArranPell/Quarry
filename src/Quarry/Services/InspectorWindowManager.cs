@@ -24,6 +24,7 @@ namespace Quarry.Services
         private readonly IFormattedLabelHtmlService formattedLabelHtmlService;
         private readonly IExternalImageService externalImageService;
         private readonly IAchievementTrackerService achievementTrackerService;
+        private readonly IGuidanceService guidanceService;
         private readonly List<InspectorWindow> pinnedWindows = new List<InspectorWindow>();
 
         // ArranPell, 2026-09-13: windows Update() hid for the world-map-open rule, not by the user closing
@@ -44,8 +45,10 @@ namespace Quarry.Services
             ICurrentMapService currentMapService,
             IFormattedLabelHtmlService formattedLabelHtmlService,
             IExternalImageService externalImageService,
-            IAchievementTrackerService achievementTrackerService)
+            IAchievementTrackerService achievementTrackerService,
+            IGuidanceService guidanceService)
         {
+            this.guidanceService = guidanceService;
             this.graphicsService = graphicsService;
             this.contentsManager = contentsManager;
             this.achievementService = achievementService;
@@ -111,6 +114,7 @@ namespace Quarry.Services
                 this.formattedLabelHtmlService,
                 this.externalImageService,
                 this.achievementTrackerService,
+                this.guidanceService,
                 this,
                 isDefault: true)
             {
