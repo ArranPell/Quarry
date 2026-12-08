@@ -97,7 +97,7 @@ namespace Quarry.UserInterface.Views
 
             var apiErrorLabel = new Label()
             {
-                Text = "Weren't able to gather needed information from the API or it is still ongoing. Consult the log for details. Retrying every 5 minutes",
+                Text = "Waiting for the Guild Wars 2 API. Quarry keeps retrying on its own; the log has details.",
                 Parent = buildPanel,
                 Font = GameService.Content.DefaultFont18,
                 AutoSizeHeight = true,
@@ -116,8 +116,17 @@ namespace Quarry.UserInterface.Views
                 {
                     // Fires on the API background thread; InitializeAchievementElements builds ~355
                     // MenuItems, so marshal to the main thread before touching any controls.
+                    // Can fire twice: once from the on-disk categories during an API outage, again when
+                    // the live fetch lands. Build the menu once; later fires only drop the search cache
+                    // so achievements added from the API since then are searchable.
                     GameService.Overlay.QueueMainThreadUpdate(gameTime =>
                     {
+                        if (this.categories != null)
+                        {
+                            this.achievementCache = null;
+                            return;
+                        }
+
                         apiErrorLabel.Visible = false;
                         this.searchBar.Enabled = true;
                         this.InitializeAchievementElements();

@@ -4,6 +4,7 @@ using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.WikiData.Achievement;
 using Flurl.Http;
+using Gw2Sharp.WebApi;
 using Gw2Sharp.WebApi.V2.Models;
 using System;
 using System.Collections.Generic;
@@ -476,27 +477,35 @@ namespace Quarry.Services
                 this.logger.Debug($"Startup timing: Account.Achievements took {accountStopwatch.ElapsedMilliseconds} ms"), cancellationToken);
         }
 
-        private async Task InitializeApiAchievements(CancellationToken cancellationToken = default)
+        // A failed categories/groups fetch is usually the API timing out (ErrTimeout), which clears up in
+        // seconds to minutes: retry soon, then back off to the old 5-minute spacing so a real outage
+        // doesn't hammer the API or the user's connection.
+        private static readonly TimeSpan[] ApiRetryDelays =
+        {
+            TimeSpan.FromSeconds(30),
+            TimeSpan.FromMinutes(1),
+            TimeSpan.FromMinutes(2),
+            TimeSpan.FromMinutes(5),
+        };
+
+        private const string ApiCategoriesCacheFileName = "achievement_categories.json";
+        private const int ApiCategoriesCacheSchema = 1;
+
+        private async Task InitializeApiAchievements(CancellationToken cancellationToken = default, int attempt = 0)
         {
             this.logger.Debug("Getting achievement data from api");
 
             try
             {
-                this.AchievementGroups = await this.gw2ApiManager.Gw2ApiClient.V2.Achievements.Groups.AllAsync(cancellationToken);
-                this.AchievementCategories = await this.gw2ApiManager.Gw2ApiClient.V2.Achievements.Categories.AllAsync(cancellationToken);
+                var groups = await this.gw2ApiManager.Gw2ApiClient.V2.Achievements.Groups.AllAsync(cancellationToken);
+                var categories = await this.gw2ApiManager.Gw2ApiClient.V2.Achievements.Categories.AllAsync(cancellationToken);
 
-                foreach (var category in this.AchievementCategories)
-                {
-                    //Store texture
-                    _ = this.textureService.GetTexture(category.Icon);
-                }
-
+                this.AchievementGroups = groups;
+                this.AchievementCategories = categories;
                 this.logger.Debug("Finished getting achievement data from api");
 
-                // Phase 60: before the event, so every view's first refresh already sees them.
-                await this.AddApiOnlyAchievementsAsync(cancellationToken);
-
-                this.ApiAchievementsLoaded?.Invoke();
+                await this.SaveApiCategoriesCacheAsync(groups, categories, cancellationToken);
+                await this.CompleteApiAchievementsLoadAsync(cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -504,20 +513,155 @@ namespace Quarry.Services
             }
             catch (Exception ex)
             {
-                this.logger.Warn(ex, "Failed getting api achievements. Retrying in 5 minutes");
+                var delay = ApiRetryDelays[Math.Min(attempt, ApiRetryDelays.Length - 1)];
+                this.logger.Warn(ex, $"Failed getting api achievements. Retrying in {(delay.TotalMinutes >= 1 ? $"{delay.TotalMinutes:0} min" : $"{delay.TotalSeconds:0} s")}.");
 
                 try
                 {
-                    await Task.Delay(TimeSpan.FromMinutes(5), cancellationToken);
+                    // First failure with nothing loaded yet: show the last good copy while we retry.
+                    if (this.AchievementCategories is null && await this.TryLoadApiCategoriesCacheAsync(cancellationToken))
+                    {
+                        await this.CompleteApiAchievementsLoadAsync(cancellationToken);
+                    }
+
+                    await Task.Delay(delay, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
                     return;
                 }
 
-                _ = Task.Run(async () => await this.InitializeApiAchievements(cancellationToken), cancellationToken);
+                _ = Task.Run(async () => await this.InitializeApiAchievements(cancellationToken, attempt + 1), cancellationToken);
             }
         }
+
+        private async Task CompleteApiAchievementsLoadAsync(CancellationToken cancellationToken)
+        {
+            foreach (var category in this.AchievementCategories)
+            {
+                // Warm the texture cache.
+                _ = this.textureService.GetTexture(category.Icon);
+            }
+
+            // Phase 60: before the event, so every view's first refresh already sees them.
+            await this.AddApiOnlyAchievementsAsync(cancellationToken);
+
+            this.ApiAchievementsLoaded?.Invoke();
+        }
+
+        private string GetApiCategoriesCachePath()
+            => Path.Combine(this.directoriesManager.GetFullDirectoryPath(ModuleConstants.DataDirectoryName), ApiCategoriesCacheFileName);
+
+        // Best effort: a failed write only means the next outage has no fallback.
+        private async Task SaveApiCategoriesCacheAsync(IEnumerable<AchievementGroup> groups, IEnumerable<AchievementCategory> categories, CancellationToken cancellationToken)
+        {
+            var path = this.GetApiCategoriesCachePath();
+
+            try
+            {
+                var cache = new ApiCategoriesCache
+                {
+                    Schema = ApiCategoriesCacheSchema,
+                    Groups = groups.Select(g => new CachedAchievementGroup { Id = g.Id, Name = g.Name, Description = g.Description, Order = g.Order, Categories = g.Categories?.ToList() ?? new List<int>() }).ToList(),
+                    Categories = categories.Select(c => new CachedAchievementCategory { Id = c.Id, Name = c.Name, Description = c.Description, Order = c.Order, Icon = c.Icon, Achievements = c.Achievements?.ToList() ?? new List<int>() }).ToList(),
+                };
+
+                _ = Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var tempPath = path + ".tmp";
+
+                using (var stream = System.IO.File.Create(tempPath))
+                {
+                    await JsonSerializer.SerializeAsync(stream, cache, cancellationToken: cancellationToken);
+                }
+
+                System.IO.File.Copy(tempPath, path, overwrite: true);
+                System.IO.File.Delete(tempPath);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                this.logger.Warn(ex, $"Access denied writing {ApiCategoriesCacheFileName}; an API outage at startup will leave the All tab empty.");
+                Blish_HUD.Debug.Contingency.NotifyFileSaveAccessDenied(path, "cache Quarry's achievement categories");
+            }
+            catch (Exception ex)
+            {
+                this.logger.Warn(ex, $"Failed to write {ApiCategoriesCacheFileName}; an API outage at startup will leave the All tab empty.");
+            }
+        }
+
+        private async Task<bool> TryLoadApiCategoriesCacheAsync(CancellationToken cancellationToken)
+        {
+            var path = this.GetApiCategoriesCachePath();
+
+            if (!System.IO.File.Exists(path))
+            {
+                return false;
+            }
+
+            try
+            {
+                ApiCategoriesCache cache;
+
+                using (var stream = System.IO.File.OpenRead(path))
+                {
+                    cache = await JsonSerializer.DeserializeAsync<ApiCategoriesCache>(stream, cancellationToken: cancellationToken);
+                }
+
+                if (cache?.Schema != ApiCategoriesCacheSchema || cache.Categories.Count == 0 || cache.Groups.Count == 0)
+                {
+                    return false;
+                }
+
+                var categories = new List<AchievementCategory>(cache.Categories.Count);
+
+                foreach (var cached in cache.Categories)
+                {
+                    categories.Add(new AchievementCategory
+                    {
+                        Id = cached.Id,
+                        Name = cached.Name,
+                        Description = cached.Description,
+                        Order = cached.Order,
+                        Icon = CreateRenderUrl(cached.Icon),
+                        Achievements = cached.Achievements,
+                    });
+                }
+
+                var groups = cache.Groups.Select(g => new AchievementGroup { Id = g.Id, Name = g.Name, Description = g.Description, Order = g.Order, Categories = g.Categories }).ToList();
+
+                // Same order as a live load: groups first, then categories, which readers null-check.
+                this.AchievementGroups = groups;
+                this.AchievementCategories = categories;
+
+                this.logger.Info($"Using the cached achievement categories ({categories.Count}) from {System.IO.File.GetLastWriteTime(path):yyyy-MM-dd} until the API answers.");
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Includes a Gw2Sharp update that changes RenderUrl's constructor: no fallback, same as
+                // before this cache existed.
+                this.logger.Warn(ex, $"Couldn't use the cached {ApiCategoriesCacheFileName}; waiting for the API instead.");
+                return false;
+            }
+        }
+
+        // RenderUrl's only constructor is internal (Gw2Sharp 1.7.3: client, url, baseUrl). The client is
+        // only needed to download through it, which this module never does -- icons go through Blish's
+        // ContentService by URL string.
+        private static RenderUrl CreateRenderUrl(string url)
+            => (RenderUrl)Activator.CreateInstance(
+                typeof(RenderUrl),
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null,
+                new object[] { null, url, null },
+                null);
 
         // Phase 60 (the interim fix ahead of 2.1's regenerated data): the wiki snapshot is from April 2026,
         // so every achievement added since -- two Visions of Eternity maps, story chapters, a fractal --
