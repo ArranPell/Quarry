@@ -165,7 +165,7 @@ namespace Quarry.UserInterface.Views
                     innerMenuItem.ItemSelected += (sender, e) =>
                     {
                         var menuItemCategory = this.menuItemCategories[(MenuItem)sender];
-                        var achievements = this.achievementService.Achievements.Where(x => menuItemCategory.Achievements.Contains(x.Id));
+                        var achievements = this.GetCategoryAchievements(menuItemCategory);
                         this.selectedMenuItemView.Clear();
                         this.selectedMenuItemView.Show(
                             this.achievementItemOverviewFactory.Create(
@@ -212,6 +212,13 @@ namespace Quarry.UserInterface.Views
             catch (OperationCanceledException) { }
         }
 
+        // Wiki-data order (what the category view has always shown), via a set instead of a list scan.
+        private List<AchievementTableEntry> GetCategoryAchievements(AchievementCategory category)
+        {
+            var ids = new HashSet<int>(category.Achievements);
+            return this.achievementService.Achievements.Where(x => ids.Contains(x.Id)).ToList();
+        }
+
         private Dictionary<AchievementCategory, IEnumerable<AchievementTableEntry>> achievementCache;
         private Dictionary<int, AchievementCategory> categories;
 
@@ -236,13 +243,16 @@ namespace Quarry.UserInterface.Views
 
                 if (this.achievementCache is null)
                 {
+                    // Materialized once: the lazy Where used to re-run a list Contains per achievement
+                    // for every category on every keystroke. Search is only enabled after
+                    // ApiAchievementsLoaded, so the API-only entries are already in Achievements here.
                     var achievements = new Dictionary<AchievementCategory, IEnumerable<AchievementTableEntry>>();
 
                     foreach (var item in this.categories.Values)
                     {
                         if (item.Achievements.Count > 0)
                         {
-                            achievements[item] = this.achievementService.Achievements.Where(x => item.Achievements.Contains(x.Id));
+                            achievements[item] = this.GetCategoryAchievements(item);
                         }
                     }
 
@@ -250,12 +260,13 @@ namespace Quarry.UserInterface.Views
                 }
 
                 var searchedAchievements = new List<(AchievementCategory, AchievementTableEntry)>();
+                var needle = searchText.Trim();
 
                 foreach (var item in this.achievementCache)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    foreach (var categoryAchievement in item.Value.Where(x => x.Name.ToUpper().Contains(searchText.ToUpper())))
+                    foreach (var categoryAchievement in item.Value.Where(x => x.Name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0))
                     {
                         searchedAchievements.Add((item.Key, categoryAchievement));
                     }

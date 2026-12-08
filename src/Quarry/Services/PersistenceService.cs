@@ -224,7 +224,7 @@ namespace Quarry.Services
                 var mergedCount = 0;
                 foreach (var achievementId in this.storage.TrackedAchievements)
                 {
-                    if (this.achievementService.Achievements != null && !this.achievementService.Achievements.Any(x => x.Id == achievementId))
+                    if (this.achievementService.Achievements != null && !this.achievementService.AchievementsById.ContainsKey(achievementId))
                     {
                         this.logger.Warn($"{SAVE_FILE_NAME}: rejecting tracked id {achievementId} -- not found in wiki achievement data.");
                         continue;

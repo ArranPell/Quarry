@@ -219,7 +219,7 @@ namespace Quarry.Services
                             apGained += points;
                         }
 
-                        var name = this.achievementService.Achievements?.FirstOrDefault(a => a.Id == id)?.Name;
+                        var name = this.achievementService.AchievementsById.TryGetValue(id, out var achievement) ? achievement.Name : null;
                         completedNames.Add(name ?? $"#{id}");
                     }
                 }

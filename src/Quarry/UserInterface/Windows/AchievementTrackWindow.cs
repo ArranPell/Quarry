@@ -207,7 +207,7 @@ namespace Quarry.UserInterface.Windows
 
         private void CreateRow(int achievementId)
         {
-            var achievement = this.achievementService.Achievements?.FirstOrDefault(x => x.Id == achievementId);
+            _ = this.achievementService.AchievementsById.TryGetValue(achievementId, out var achievement);
             if (achievement is null)
             {
                 this.logger.Warn($"AchievementTrackWindow: tracked achievement id {achievementId} has no wiki data; skipping its row.");
@@ -321,7 +321,7 @@ namespace Quarry.UserInterface.Windows
 
             foreach (var entry in this.trackedAchievements)
             {
-                var achievement = this.achievementService.Achievements?.FirstOrDefault(x => x.Id == entry.Key);
+                _ = this.achievementService.AchievementsById.TryGetValue(entry.Key, out var achievement);
                 if (achievement is null)
                 {
                     continue;
@@ -392,7 +392,7 @@ namespace Quarry.UserInterface.Windows
         {
             foreach (var achievementId in this.trackedAchievements.Keys.ToList())
             {
-                var achievement = this.achievementService.Achievements?.FirstOrDefault(x => x.Id == achievementId);
+                _ = this.achievementService.AchievementsById.TryGetValue(achievementId, out var achievement);
 
                 if (achievement is null || !this.rowControlsById.TryGetValue(achievementId, out var rowControls))
                 {
@@ -791,7 +791,7 @@ namespace Quarry.UserInterface.Windows
                 this.noAchievementsLabel.Visible = false;
             }
 
-            if (this.achievementService.Achievements?.FirstOrDefault(x => x.Id == achievementId) is null)
+            if (!this.achievementService.AchievementsById.ContainsKey(achievementId))
             {
                 this.logger.Warn($"AchievementTrackWindow: tracked achievement id {achievementId} has no wiki data; skipping its row.");
                 return;

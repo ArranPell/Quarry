@@ -403,7 +403,7 @@ namespace Quarry
                     return;
                 }
 
-                var name = this.dependencyInjectionContainer.AchievementService.Achievements?.FirstOrDefault(a => a.Id == achievementId)?.Name ?? $"#{achievementId}";
+                var name = this.dependencyInjectionContainer.AchievementService.AchievementsById.TryGetValue(achievementId, out var achievement) ? achievement.Name : $"#{achievementId}";
                 this.dependencyInjectionContainer.AchievementTrackerService.RemoveAchievement(achievementId);
 
                 ScreenNotification.ShowNotification($"Done: {name}");
