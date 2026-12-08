@@ -13,6 +13,17 @@ namespace Quarry.Services
         public static Vector3 ToWorld(AchievementObjective objective)
             => new Vector3(objective.X, objective.Z, objective.Y);
 
+        // Screen rotation (radians, clockwise-positive, 0 = straight up) for an arrow pointing from the
+        // player to a target, relative to where the camera faces, both on the ground plane of Blish's
+        // world space (X east, Y north). A target to the right of the view gives a positive angle.
+        public static float ScreenBearing(Vector2 facing, Vector2 toTarget)
+        {
+            // Signed angle from facing to target, counter-clockwise positive (target to the left);
+            // the screen turns the other way, hence the minus.
+            var cross = (facing.X * toTarget.Y) - (facing.Y * toTarget.X);
+            return -(float)System.Math.Atan2(cross, Vector2.Dot(facing, toTarget));
+        }
+
         public static float DistanceMetres(Vector3 player, AchievementObjective objective)
         {
             var world = ToWorld(objective);

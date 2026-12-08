@@ -53,10 +53,7 @@ namespace Quarry.UserInterface.Controls
                 return;
             }
 
-            // Signed angle from facing to target in the ground plane (counter-clockwise positive, i.e.
-            // positive = target is to the left). Screen rotation is clockwise-positive, hence the minus.
-            var cross = (facing.X * toTarget.Y) - (facing.Y * toTarget.X);
-            var screenAngle = -(float)Math.Atan2(cross, Vector2.Dot(facing, toTarget));
+            var screenAngle = Quarry.Services.ObjectiveGeometry.ScreenBearing(facing, toTarget);
 
             var dir = new Vector2((float)Math.Sin(screenAngle), -(float)Math.Cos(screenAngle));
             var tip = centre + (dir * radius);
