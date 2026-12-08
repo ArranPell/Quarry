@@ -1,8 +1,7 @@
-﻿using Quarry.Services.Factories;
-using Quarry.Services;
-using Blish_HUD.Controls;
+﻿using Blish_HUD.Controls;
 using Blish_HUD.Graphics.UI;
 using Quarry.UserInterface.Controls;
+using Quarry.Interfaces;
 using Quarry.WikiData.Achievement;
 using Gw2Sharp.WebApi.V2.Models;
 using Microsoft.Xna.Framework;
@@ -20,10 +19,10 @@ namespace Quarry.UserInterface.Views
         // Static so the choice persists for the Blish session across every category/search opened -- not saved to Storage.
         private static string currentSortMode = SortByName;
 
-        private readonly AchievementService achievementService;
+        private readonly IAchievementService achievementService;
         private readonly IEnumerable<(AchievementCategory Category, AchievementTableEntry Achievement)> achievements;
-        private readonly AchievementCardFactory achievementCardFactory;
-        private readonly BitAlignmentService bitAlignmentService;
+        private readonly IAchievementCardFactory achievementCardFactory;
+        private readonly IBitAlignmentService bitAlignmentService;
         private readonly string title;
 
         private CardGrid panel;
@@ -34,9 +33,9 @@ namespace Quarry.UserInterface.Views
         public AchievementItemOverview(
             IEnumerable<(AchievementCategory, AchievementTableEntry)> achievements,
             string title,
-            AchievementService achievementService,
-            AchievementCardFactory achievementCardFactory,
-            BitAlignmentService bitAlignmentService)
+            IAchievementService achievementService,
+            IAchievementCardFactory achievementCardFactory,
+            IBitAlignmentService bitAlignmentService)
         {
             this.achievements = achievements;
             this.title = title;

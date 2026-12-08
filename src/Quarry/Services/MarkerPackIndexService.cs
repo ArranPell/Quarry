@@ -21,7 +21,7 @@ namespace Quarry.Services
     // Phase 15: builds an achievement id -> (maps, objectives, waypoints) table from every installed
     // marker pack, with no reference to Pathing at runtime -- it only reads the same shared markers
     // folder Pathing watches. Read-only, streaming (TmfLib.Pack), never extracts to disk.
-    public class MarkerPackIndexService
+    public class MarkerPackIndexService : IMarkerPackIndexService
     {
         private const string CacheFileName = "markerPackIndex.json";
         // Schema 5 (Phase 24 follow-up, 2026-09-09): trail points are sampled by distance rather than a
@@ -60,8 +60,6 @@ namespace Quarry.Services
 
         public bool Ready { get; private set; }
 
-        // Raised on a background thread (a pack file changed and the index rebuilt) -- consumers marshal
-        // before touching controls, same as BitAlignmentService.AlignmentLoaded.
         public event Action Changed;
 
         public MarkerPackIndexService(DirectoriesManager directoriesManager, Logger logger)

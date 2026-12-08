@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class CurrentMapService
+    public class CurrentMapService : ICurrentMapService
     {
         // GW2 map coordinates are in inches; Mumble (and therefore a marker pack, and therefore us) is
         // in metres.
@@ -59,19 +59,12 @@ namespace Quarry.Services
             }
         }
 
-        // Phase 30: the map's real waypoints with real positions, fetched on map change. False until the
-        // fetch lands (or if it failed) -- callers fall back to marker-pack codes.
         public bool TryGetWaypoints(int mapId, out IReadOnlyList<MapWaypoint> waypoints)
             => this.waypointCache.TryGetValue(mapId, out waypoints) && waypoints.Count > 0;
 
-        // Phase 29: the map's sectors, positioned like the waypoints above -- same fetch, same fallback
-        // (silent, empty until it lands). A sector's position is its centroid, not a precise objective.
         public bool TryGetSectors(int mapId, out IReadOnlyList<MapSector> sectors)
             => this.sectorCache.TryGetValue(mapId, out sectors) && sectors.Count > 0;
 
-        // Phase 29: the map's own name, for any mapId already seen this session -- not just the current
-        // one -- off the same cache UpdateMap already populates. Used to tell "names this map, but no
-        // matching sector" apart from "names some other map entirely".
         public bool TryGetMapName(int mapId, out string name)
         {
             if (this.mapCache.TryGetValue(mapId, out var map) && map != null)

@@ -1,4 +1,4 @@
-using Quarry.Services.Factories;
+using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.Services;
 using Quarry.UserInterface.Controls;
@@ -21,7 +21,7 @@ namespace Quarry.UserInterface.Windows
     // opening another window. It replaced AchievementDetailsWindow and SubPageInformationWindow (both
     // deleted by Phase 53) over the same rendering they used (FormattedLabelHtmlService,
     // ExternalImageService, the derived subpage data). The chip grid is its own, built directly against
-    // AchievementService/BitAlignmentService rather than the old vertical AchievementListControl.
+    // IAchievementService/IBitAlignmentService rather than the old vertical AchievementListControl.
     public class InspectorWindow : WindowBase2
     {
         private const int WindowWidth = 320;
@@ -42,21 +42,21 @@ namespace Quarry.UserInterface.Windows
 
         private static readonly Logger Logger = Logger.GetLogger<InspectorWindow>();
 
-        private readonly AchievementService achievementService;
-        private readonly WikiSubpageDataService wikiSubpageDataService;
-        private readonly BitAlignmentService bitAlignmentService;
-        private readonly HuntService huntService;
-        private readonly NearestObjectiveService nearestObjectiveService;
-        private readonly CurrentMapService currentMapService;
-        private readonly FormattedLabelHtmlService formattedLabelHtmlService;
-        private readonly ExternalImageService externalImageService;
-        private readonly AchievementTrackerService achievementTrackerService;
-        private readonly GuidanceService guidanceService;
+        private readonly IAchievementService achievementService;
+        private readonly IWikiSubpageDataService wikiSubpageDataService;
+        private readonly IBitAlignmentService bitAlignmentService;
+        private readonly IHuntService huntService;
+        private readonly INearestObjectiveService nearestObjectiveService;
+        private readonly ICurrentMapService currentMapService;
+        private readonly IFormattedLabelHtmlService formattedLabelHtmlService;
+        private readonly IExternalImageService externalImageService;
+        private readonly IAchievementTrackerService achievementTrackerService;
+        private readonly IGuidanceService guidanceService;
         private int? actionBit;
         // The guide can change from the Target List or a keybind while this page is open.
         private StandardButton guideButton;
         private Func<bool> isGuiding;
-        private readonly InspectorWindowManager manager;
+        private readonly IInspectorWindowManager manager;
 
         private AchievementTableEntry achievement;
         private int? objectiveIndex;
@@ -76,17 +76,17 @@ namespace Quarry.UserInterface.Windows
 
         public InspectorWindow(
             ContentsManager contentsManager,
-            AchievementService achievementService,
-            WikiSubpageDataService wikiSubpageDataService,
-            BitAlignmentService bitAlignmentService,
-            HuntService huntService,
-            NearestObjectiveService nearestObjectiveService,
-            CurrentMapService currentMapService,
-            FormattedLabelHtmlService formattedLabelHtmlService,
-            ExternalImageService externalImageService,
-            AchievementTrackerService achievementTrackerService,
-            GuidanceService guidanceService,
-            InspectorWindowManager manager,
+            IAchievementService achievementService,
+            IWikiSubpageDataService wikiSubpageDataService,
+            IBitAlignmentService bitAlignmentService,
+            IHuntService huntService,
+            INearestObjectiveService nearestObjectiveService,
+            ICurrentMapService currentMapService,
+            IFormattedLabelHtmlService formattedLabelHtmlService,
+            IExternalImageService externalImageService,
+            IAchievementTrackerService achievementTrackerService,
+            IGuidanceService guidanceService,
+            IInspectorWindowManager manager,
             bool isDefault)
         {
             this.achievementService = achievementService;
@@ -779,7 +779,7 @@ namespace Quarry.UserInterface.Windows
 
             // Not API-confirmed but HasFinishedAchievementBit says done -- the only other way that's true
             // is the manual set, since it ORs manual with the API bits (AchievementService). Reads the
-            // same reconciled state without AchievementService needing to expose the raw manual dictionary.
+            // same reconciled state without IAchievementService needing to expose the raw manual dictionary.
             return this.achievementService.HasFinishedAchievementBit(this.achievement.Id, rowIndex)
                 ? ChipState.TickedByYou
                 : ChipState.NotDone;
@@ -798,6 +798,10 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
+        // No bearing arrow: Blish 1.3.0 does expose the avatar's facing vector (GameService.Gw2Mumble.
+        // PlayerCharacter.Forward, confirmed against source), but RemainingObjective/NearestObjectiveService
+        // carry only a distance, not a world position to compute a bearing from -- adding one is a
+        // NearestObjectiveService change, and Batch F rules those out. Distance alone still works.
         // Built whenever the achievement has mapped objectives anywhere, hidden while none is on this
         // map; UpdateNextLine keeps the distance live as the player moves (and shows the line on arrival).
         private void BuildNextLine(int? bitIndex)

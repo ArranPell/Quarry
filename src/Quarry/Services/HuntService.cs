@@ -1,5 +1,6 @@
 ﻿using Blish_HUD;
 using Blish_HUD.Settings;
+using Quarry.Interfaces;
 using Quarry.Models.Markers;
 using System;
 using System.Collections.Generic;
@@ -12,12 +13,12 @@ namespace Quarry.Services
     // (mirrored to Storage.HuntEnabledNamespaces by PersistenceService); peekNamespacesByAchievementId is
     // the in-memory, one-off Here-card "Guided" click, never persisted and reverted on map change or when
     // the achievement it belongs to gets tracked (see ApplyForAchievement's takeover).
-    public class HuntService
+    public class HuntService : IHuntService
     {
-        private readonly PathingBridge pathingBridge;
-        private readonly MarkerPackIndexService markerPackIndexService;
-        private readonly AchievementTrackerService achievementTrackerService;
-        private readonly CurrentMapService currentMapService;
+        private readonly IPathingBridge pathingBridge;
+        private readonly IMarkerPackIndexService markerPackIndexService;
+        private readonly IAchievementTrackerService achievementTrackerService;
+        private readonly ICurrentMapService currentMapService;
         private readonly SettingEntry<bool> huntMode;
         private readonly Logger logger;
 
@@ -43,11 +44,9 @@ namespace Quarry.Services
             }
         }
 
-        // True when hunt mode is on and Pathing is reachable -- gates the Here card's "Guided" label
-        // turning into a peek button.
         public bool CanPeek => this.huntMode.Value && this.pathingBridge.IsAvailable;
 
-        public HuntService(PathingBridge pathingBridge, MarkerPackIndexService markerPackIndexService, AchievementTrackerService achievementTrackerService, CurrentMapService currentMapService, SettingEntry<bool> huntMode, Logger logger)
+        public HuntService(IPathingBridge pathingBridge, IMarkerPackIndexService markerPackIndexService, IAchievementTrackerService achievementTrackerService, ICurrentMapService currentMapService, SettingEntry<bool> huntMode, Logger logger)
         {
             this.pathingBridge = pathingBridge;
             this.markerPackIndexService = markerPackIndexService;
@@ -64,7 +63,7 @@ namespace Quarry.Services
 
         // Restores the persisted bookkeeping only -- never touches Pathing here. Pathing persists its own
         // category state, so leaving routes on across a restart is the point (HuntRevertOnUnload default off).
-        public void Load(PersistenceService persistenceService)
+        public void Load(IPersistenceService persistenceService)
         {
             lock (this.stateLock)
             {
@@ -75,9 +74,6 @@ namespace Quarry.Services
             }
         }
 
-        // One-off look at achievementId's routes: enables its namespaces under an in-memory (not
-        // persisted) key, reverted on the next map change or when the achievement gets tracked. No-op if
-        // CanPeek is false or the achievement has no route.
         public void Peek(int achievementId)
         {
             if (!this.CanPeek)
@@ -96,8 +92,6 @@ namespace Quarry.Services
             }
         }
 
-        // Reverts achievementId's hunt namespaces (tracked or peek) regardless of current hunt-mode state
-        // -- called on completion, since a finished achievement has nothing left to hunt either way.
         public void RevertForCompletion(int achievementId)
         {
             lock (this.stateLock)
@@ -107,8 +101,6 @@ namespace Quarry.Services
             }
         }
 
-        // Reverts every namespace we've ever recorded (tracked + peek) -- called from Module.Unload()
-        // only when HuntRevertOnUnload is on.
         public void RevertAllForUnload()
         {
             lock (this.stateLock)

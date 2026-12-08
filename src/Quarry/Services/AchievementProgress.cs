@@ -1,4 +1,5 @@
-﻿using Quarry.Models;
+﻿using Quarry.Interfaces;
+using Quarry.Models;
 using Quarry.WikiData.Achievement;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,7 +16,7 @@ namespace Quarry.Services
         // nearest (Phase 17): when given (even empty), RemainingText becomes the nearest-first
         // "<name> — 123 m" list instead of the wiki-row-order collection text -- closes the Phase 15
         // "this map first" deferral. The four other call sites pass nothing and keep today's text.
-        public static (int Current, int Max, string Text, string RemainingText, double Fraction) Get(AchievementService achievementService, AchievementTableEntry achievement, IReadOnlyList<RemainingObjective> nearest = null)
+        public static (int Current, int Max, string Text, string RemainingText, double Fraction) Get(IAchievementService achievementService, AchievementTableEntry achievement, IReadOnlyList<RemainingObjective> nearest = null)
         {
             achievementService.PlayerAchievementsById.TryGetValue(achievement.Id, out var playerAchievement);
 
@@ -77,7 +78,7 @@ namespace Quarry.Services
         // chip grid (InspectorWindow.GetChipState) relies on -- not a new wiki/API bit-order
         // assumption. No location hint: checked achievement_data.json's CollectionDescriptionEntry, it
         // only has DisplayName/ImageUrl/Link/Id, nothing location-shaped.
-        private static string GetRemainingCollectionText(AchievementService achievementService, AchievementTableEntry achievement)
+        private static string GetRemainingCollectionText(IAchievementService achievementService, AchievementTableEntry achievement)
         {
             if (!(achievement.Description is CollectionDescription collectionDescription) || collectionDescription.EntryList.Count == 0)
             {

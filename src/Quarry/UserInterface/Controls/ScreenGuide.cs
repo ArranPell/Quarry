@@ -1,8 +1,8 @@
-using Quarry.Services;
 using Blish_HUD;
 using Blish_HUD.Controls;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Quarry.Interfaces;
 using Quarry.Models;
 
 namespace Quarry.UserInterface.Controls
@@ -15,9 +15,9 @@ namespace Quarry.UserInterface.Controls
         private const int GuideHeight = 96;
         private const float ArrowRadius = 18f;
 
-        private readonly GuidanceService guidanceService;
+        private readonly IGuidanceService guidanceService;
 
-        public ScreenGuide(GuidanceService guidanceService)
+        public ScreenGuide(IGuidanceService guidanceService)
         {
             this.guidanceService = guidanceService;
             this.Size = new Point(GuideWidth, GuideHeight);

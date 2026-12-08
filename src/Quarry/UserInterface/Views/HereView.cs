@@ -1,6 +1,4 @@
-﻿using Quarry.Services.Factories;
-using Quarry.Services;
-using Blish_HUD;
+﻿using Blish_HUD;
 using Blish_HUD.Controls;
 using Blish_HUD.Graphics.UI;
 using Blish_HUD.Settings;
@@ -36,11 +34,11 @@ namespace Quarry.UserInterface.Views
         // thousands of cards.
         private const int HiddenListCap = 60;
 
-        private readonly HereService hereService;
-        private readonly CurrentMapService currentMapService;
-        private readonly AchievementCardFactory achievementCardFactory;
-        private readonly HereExclusionService hereExclusionService;
-        private readonly AchievementTrackerService achievementTrackerService;
+        private readonly IHereService hereService;
+        private readonly ICurrentMapService currentMapService;
+        private readonly IAchievementCardFactory achievementCardFactory;
+        private readonly IHereExclusionService hereExclusionService;
+        private readonly IAchievementTrackerService achievementTrackerService;
         private readonly SettingEntry<int> hereCap;
         private readonly System.Action openTargetList;
 
@@ -70,7 +68,7 @@ namespace Quarry.UserInterface.Views
         // Here always opens on this map alone. Expanding sticks for the life of the view.
         private bool anywhereExpanded;
 
-        public HereView(HereService hereService, CurrentMapService currentMapService, AchievementCardFactory achievementCardFactory, HereExclusionService hereExclusionService, AchievementTrackerService achievementTrackerService, SettingEntry<int> hereCap, System.Action openTargetList)
+        public HereView(IHereService hereService, ICurrentMapService currentMapService, IAchievementCardFactory achievementCardFactory, IHereExclusionService hereExclusionService, IAchievementTrackerService achievementTrackerService, SettingEntry<int> hereCap, System.Action openTargetList)
         {
             this.hereService = hereService;
             this.currentMapService = currentMapService;

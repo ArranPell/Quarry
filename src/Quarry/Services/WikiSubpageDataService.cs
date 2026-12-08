@@ -10,10 +10,7 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    // Phase 48. Replaces AchievementService.Subpages -- the embedded derived_subpages.json instead of
-    // the 70 MB subPages.json download, keyed by link (fixes InspectorWindow.FindSubPage's linear scan
-    // as a side effect, per DATA-INDEPENDENCE-REVIEW-2026-09-13.md §4.6).
-    public class WikiSubpageDataService
+    public class WikiSubpageDataService : IWikiSubpageDataService
     {
         private const string FileName = "derived_subpages.json";
 

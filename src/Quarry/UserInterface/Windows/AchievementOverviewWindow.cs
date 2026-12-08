@@ -1,8 +1,7 @@
-﻿using Quarry.Services.Factories;
-using Quarry.Services;
-using Blish_HUD.Content;
+﻿using Blish_HUD.Content;
 using Blish_HUD.Controls;
 using Blish_HUD.Modules.Managers;
+using Quarry.Interfaces;
 using Quarry.UserInterface.Views;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -32,15 +31,15 @@ namespace Quarry.UserInterface.Windows
 
         public AchievementOverviewWindow(
             ContentsManager contentsManager,
-            AchievementItemOverviewFactory achievementItemOverviewFactory,
-            AchievementService achievementService,
-            TextureService textureService,
-            HereService hereService,
-            CurrentMapService currentMapService,
-            AchievementCardFactory achievementCardFactory,
-            HereExclusionService hereExclusionService,
-            AchievementTrackerService achievementTrackerService,
-            PersistenceService persistenceService,
+            IAchievementItemOverviewFactory achievementItemOverviewFactory,
+            IAchievementService achievementService,
+            ITextureService textureService,
+            IHereService hereService,
+            ICurrentMapService currentMapService,
+            IAchievementCardFactory achievementCardFactory,
+            IHereExclusionService hereExclusionService,
+            IAchievementTrackerService achievementTrackerService,
+            IPersistenceService persistenceService,
             Blish_HUD.Settings.SettingEntry<int> hereCap,
             Action openTrackedWindow)
             : base(

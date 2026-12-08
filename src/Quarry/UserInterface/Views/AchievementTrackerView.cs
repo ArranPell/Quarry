@@ -1,8 +1,7 @@
-﻿using Quarry.Services.Factories;
-using Quarry.Services;
-using Blish_HUD;
+﻿using Blish_HUD;
 using Blish_HUD.Controls;
 using Blish_HUD.Graphics.UI;
+using Quarry.Interfaces;
 using Quarry.WikiData.Achievement;
 using Gw2Sharp.WebApi.V2.Models;
 using Microsoft.Xna.Framework;
@@ -19,9 +18,9 @@ namespace Quarry.UserInterface.Views
     {
         private readonly SemaphoreSlim searchSemaphore = new SemaphoreSlim(1, 1);
 
-        private readonly AchievementItemOverviewFactory achievementItemOverviewFactory;
-        private readonly AchievementService achievementService;
-        private readonly TextureService textureService;
+        private readonly IAchievementItemOverviewFactory achievementItemOverviewFactory;
+        private readonly IAchievementService achievementService;
+        private readonly ITextureService textureService;
         private readonly Action openTrackedWindow;
         private readonly IDictionary<MenuItem, AchievementCategory> menuItemCategories;
         private Menu menu;
@@ -35,9 +34,9 @@ namespace Quarry.UserInterface.Views
         private Action apiAchievementsLoadedHandler;
 
         public AchievementTrackerView(
-            AchievementItemOverviewFactory achievementItemOverviewFactory,
-            AchievementService achievementService,
-            TextureService textureService,
+            IAchievementItemOverviewFactory achievementItemOverviewFactory,
+            IAchievementService achievementService,
+            ITextureService textureService,
             Action openTrackedWindow)
         {
             this.achievementItemOverviewFactory = achievementItemOverviewFactory;

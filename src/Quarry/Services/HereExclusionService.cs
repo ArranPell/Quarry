@@ -1,4 +1,5 @@
 ﻿using Blish_HUD;
+using Quarry.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,14 +9,13 @@ namespace Quarry.Services
     // Phase 31. Reached from two threads -- the UI thread (the card's menu) and a threadpool
     // continuation (HereService.ComputeCandidatesAsync asking IsExcluded, PersistenceService.Save on
     // the autosave task) -- so every entry point takes the lock, the same rule HuntService follows.
-    public class HereExclusionService
+    public class HereExclusionService : IHereExclusionService
     {
         private readonly Logger logger;
         private readonly object stateLock = new object();
         private readonly HashSet<int> hidden = new HashSet<int>();
         private readonly Dictionary<int, DateTime> snoozedUntilUtc = new Dictionary<int, DateTime>();
 
-        // Raised after any Hide/Snooze/Unhide so HereService can drop its cached result.
         public event Action Changed;
 
         public HereExclusionService(Logger logger)
@@ -36,7 +36,6 @@ namespace Quarry.Services
             }
         }
 
-        // Achievement id -> the UTC instant its snooze lapses. Expired entries are pruned on read.
         public IReadOnlyDictionary<int, DateTime> SnoozedUntilUtc
         {
             get
@@ -49,7 +48,6 @@ namespace Quarry.Services
             }
         }
 
-        // Hidden + snoozed, for the Here header's "Show hidden (N)" label.
         public int TotalExcludedCount
         {
             get
@@ -78,7 +76,6 @@ namespace Quarry.Services
             this.Changed?.Invoke();
         }
 
-        // Hides until the next 00:00 UTC. No custom durations: one clock, one rule.
         public void Snooze(int achievementId)
         {
             // The next daily reset: midnight UTC, which is what a GW2 player means by "today".
@@ -94,7 +91,6 @@ namespace Quarry.Services
             this.Changed?.Invoke();
         }
 
-        // Clears both kinds for this id.
         public void Unhide(int achievementId)
         {
             lock (this.stateLock)
@@ -137,8 +133,6 @@ namespace Quarry.Services
             }
         }
 
-        // True when the exclusion is a (still-live) snooze rather than a permanent hide -- the card's
-        // tooltip says which.
         public bool IsSnoozed(int achievementId, DateTime nowUtc)
         {
             lock (this.stateLock)
@@ -147,7 +141,7 @@ namespace Quarry.Services
             }
         }
 
-        public void Load(PersistenceService persistenceService)
+        public void Load(IPersistenceService persistenceService)
         {
             var storage = persistenceService.Get();
 

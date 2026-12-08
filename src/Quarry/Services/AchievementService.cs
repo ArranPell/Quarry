@@ -1,5 +1,6 @@
 ﻿using Blish_HUD;
 using Blish_HUD.Modules.Managers;
+using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.WikiData.Achievement;
 using Flurl.Http;
@@ -18,7 +19,7 @@ using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class AchievementService : IDisposable
+    public class AchievementService : IAchievementService, IDisposable
     {
         // Repointed to our own SSRD static branch (bhud-static/ArranPell.Quarry) 2.0.2, 2026-09-20 --
         // byte-identical mirrors of Denrage's files, so cached installs re-verify without redownloading.
@@ -33,9 +34,9 @@ namespace Quarry.Services
         private readonly Gw2ApiManager gw2ApiManager;
         private readonly Logger logger;
         private readonly DirectoriesManager directoriesManager;
-        private readonly Func<PersistenceService> getPersistenceService;
-        private readonly TextureService textureService;
-        private readonly Func<BitAlignmentService> getBitAlignmentService;
+        private readonly Func<IPersistenceService> getPersistenceService;
+        private readonly ITextureService textureService;
+        private readonly Func<IBitAlignmentService> getBitAlignmentService;
         private Task trackAchievementProgressTask;
         private bool permissionsWarningLogged;
         private bool loadRetryScheduled;
@@ -64,8 +65,6 @@ namespace Quarry.Services
         private Lazy<Task<IReadOnlyList<CollectionAchievementTable>>> achievementDetailsLazy =
             new Lazy<Task<IReadOnlyList<CollectionAchievementTable>>>(() => Task.FromResult((IReadOnlyList<CollectionAchievementTable>)Array.Empty<CollectionAchievementTable>()));
 
-        // Lazy -- achievement_tables.json (20.7 MB) is only parsed the first time this is awaited.
-        // See AchievementService.LoadAsync (Phase 46).
         public Task<IReadOnlyList<CollectionAchievementTable>> GetAchievementDetailsAsync() => this.achievementDetailsLazy.Value;
 
         // The cached file's own last-write time -- a real, auto-updating freshness signal for the wiki
@@ -81,7 +80,7 @@ namespace Quarry.Services
 
         public event Action ApiAchievementsLoaded;
 
-        public AchievementService(ContentsManager contentsManager, Gw2ApiManager gw2ApiManager, Logger logger, DirectoriesManager directoriesManager, Func<PersistenceService> getPersistenceService, TextureService textureService, Func<BitAlignmentService> getBitAlignmentService)
+        public AchievementService(ContentsManager contentsManager, Gw2ApiManager gw2ApiManager, Logger logger, DirectoriesManager directoriesManager, Func<IPersistenceService> getPersistenceService, ITextureService textureService, Func<IBitAlignmentService> getBitAlignmentService)
         {
             this.contentsManager = contentsManager;
             this.gw2ApiManager = gw2ApiManager;

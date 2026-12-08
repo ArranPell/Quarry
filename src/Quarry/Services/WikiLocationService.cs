@@ -1,4 +1,5 @@
-﻿using Quarry.Models;
+﻿using Quarry.Interfaces;
+using Quarry.Models;
 using Quarry.Models.Markers;
 using Blish_HUD;
 using Quarry.WikiData.Achievement;
@@ -33,7 +34,7 @@ namespace Quarry.Services
     // overwhelming beneficiary is the Explorer achievements (Verdant Brink 23/23 named, 18/23 matching a
     // sector). A name with no matching sector falls back to GuidanceTier.Area only when it names the
     // current map itself; anything else says nothing rather than guess.
-    public class WikiLocationService
+    public class WikiLocationService : IWikiLocationService
     {
         // The wiki markup for these values is "<a ...>Name</a>" alone, or "<a ...>Name</a><br><small>(<a
         // ...>Parent</a>)</small>" when a broader zone/region trails in parentheses, or -- checked against
@@ -43,10 +44,10 @@ namespace Quarry.Services
         // sees values already restricted to them.
         private static readonly Regex HtmlTagRegex = new Regex("<[^>]+>", RegexOptions.Compiled);
 
-        private readonly AchievementService achievementService;
-        private readonly WikiSubpageDataService wikiSubpageDataService;
-        private readonly BitAlignmentService bitAlignmentService;
-        private readonly CurrentMapService currentMapService;
+        private readonly IAchievementService achievementService;
+        private readonly IWikiSubpageDataService wikiSubpageDataService;
+        private readonly IBitAlignmentService bitAlignmentService;
+        private readonly ICurrentMapService currentMapService;
         private readonly Logger logger;
 
         private readonly object buildLock = new object();
@@ -58,7 +59,7 @@ namespace Quarry.Services
         // you play.
         private readonly Dictionary<int, IReadOnlyList<WikiRowLocation>> rowsByAchievementId = new Dictionary<int, IReadOnlyList<WikiRowLocation>>();
 
-        public WikiLocationService(AchievementService achievementService, WikiSubpageDataService wikiSubpageDataService, BitAlignmentService bitAlignmentService, CurrentMapService currentMapService, Logger logger)
+        public WikiLocationService(IAchievementService achievementService, IWikiSubpageDataService wikiSubpageDataService, IBitAlignmentService bitAlignmentService, ICurrentMapService currentMapService, Logger logger)
         {
             this.achievementService = achievementService;
             this.wikiSubpageDataService = wikiSubpageDataService;
@@ -67,9 +68,6 @@ namespace Quarry.Services
             this.logger = logger;
         }
 
-        // True when any row of this achievement links a subpage carrying a coordinate, regardless of map
-        // or completion -- the map-independent "could this ever produce a Next line" question the Track
-        // window asks once, when it builds a panel.
         public bool HasAnyLocations(int achievementId)
             => this.GetRows(achievementId).Count > 0;
 
