@@ -189,7 +189,10 @@ namespace Quarry.UserInterface.Windows
         private const int MinWindowHeight = 150;
         private bool applyingSizeClamp;
         private bool wasResizing;
-        private int? userHeightCap;
+        private bool userSized;
+        private int lastRowsHeight = -1;
+        // Keeps the bottom-right resize corner clear of the rows, which otherwise swallow its mouse input.
+        private const int ResizeCornerMargin = 16;
 
         protected override void OnResized(Blish_HUD.Controls.ResizedEventArgs e)
         {
@@ -738,21 +741,22 @@ namespace Quarry.UserInterface.Windows
             if (this.wasResizing)
             {
                 this.wasResizing = false;
-                this.userHeightCap = this.Size.Y;
+                this.userSized = true;
             }
 
-            var rowsHeight = 0;
+            var rowsHeight = this.RowsContentHeight();
 
-            if (this.trackedAchievements.Count == 0)
+            // Row heights change on their own (compact rows), so re-stack when they do.
+            if (rowsHeight != this.lastRowsHeight)
             {
-                rowsHeight = 44;
+                this.lastRowsHeight = rowsHeight;
+                this.RelayoutChildren();
             }
-            else
+
+            // After a drag the size is the user's; content stacks from the top either way.
+            if (this.userSized)
             {
-                foreach (var row in this.trackedAchievements.Values)
-                {
-                    rowsHeight += row.Height + 4;
-                }
+                return;
             }
 
             var summaryHeight = this.sessionSummaryLabel.Visible ? SummaryRowHeight : 0;
@@ -760,13 +764,30 @@ namespace Quarry.UserInterface.Windows
             // The frame above and below ContentRegion, read off the window rather than assumed (it is
             // 59px here, not the 40px title bar alone).
             var chrome = this.Size.Y - this.ContentRegion.Height;
-            var maxHeight = this.userHeightCap ?? (int)(GameService.Graphics.SpriteScreen.Height * MaxScreenHeightFraction);
+            var maxHeight = (int)(GameService.Graphics.SpriteScreen.Height * MaxScreenHeightFraction);
             var target = Math.Min(Math.Max(contentHeight + chrome, MinWindowHeight), Math.Max(maxHeight, MinWindowHeight));
 
             if (Math.Abs(this.Size.Y - target) > 1)
             {
                 this.Size = new Point(this.Size.X, target);
             }
+        }
+
+        private int RowsContentHeight()
+        {
+            if (this.trackedAchievements.Count == 0)
+            {
+                return 44;
+            }
+
+            var height = 0;
+
+            foreach (var row in this.trackedAchievements.Values)
+            {
+                height += row.Height + 4;
+            }
+
+            return height;
         }
 
         // Also finds the single closest remaining objective across every target for the Nearest strip --
@@ -960,7 +981,7 @@ namespace Quarry.UserInterface.Windows
             this.Title = "Target List";
             this.Emblem = this.contentsManager.GetTexture("track_enabled.png");
 
-            this.ConstructWindow(this.texture, new Rectangle(0, 0, ConstructRect.X, ConstructRect.Y), new Rectangle(0, 30, ConstructRect.X, ConstructRect.Y - 30));
+            this.ConstructWindow(this.texture, new Rectangle(0, 0, ConstructRect.X, ConstructRect.Y), new Rectangle(0, 30, ConstructRect.X, ConstructRect.Y - 30 - ResizeCornerMargin));
 
             // ArranPell, 2026-09-13, after confirming it works well on the Quarry window (Phase 42): the same
             // drag-resize handle here. OnResized re-lays out the rows the same way a track/untrack does.
@@ -1157,52 +1178,48 @@ namespace Quarry.UserInterface.Windows
             this.openQuarryIcon.Location = new Point(this.ContentRegion.Width - 46, 4);
             this.menuGlyph.Location = new Point(this.ContentRegion.Width - 20, 0);
 
-            // Phase 35: everything below the top bar is now laid out bottom-up over what's actually
-            // showing, rather than the top bar/flowPanel/summary-line's fixed three-way split -- a
-            // summary line or a Here strip with nothing to say reserves no height (the dead band Batch
-            // F's load-test fix 3 left in place; see ComputeDefaultContentHeight's header comment).
-            var bottomY = this.ContentRegion.Height;
-
-            this.sessionSummaryLabel.Width = this.ContentRegion.Width;
-
-            if (this.sessionSummaryLabel.Visible)
-            {
-                bottomY -= SummaryRowHeight;
-            }
-
-            this.sessionSummaryLabel.Location = new Point(0, bottomY);
-
+            // Top-down: targets, then the Here strip right under them, then the session line. A window
+            // taller than that (the user dragged it) just has room left at the bottom; a shorter one
+            // scrolls the targets.
             var hereStripHeight = this.HereStripContentHeight();
+            var summaryHeight = this.sessionSummaryLabel.Visible ? SummaryRowHeight : 0;
+            var available = Math.Max(this.ContentRegion.Height - NearestStripHeight - hereStripHeight - summaryHeight, 0);
+            var flowHeight = Math.Min(this.RowsContentHeight(), available);
+
+            this.flowPanel.Location = new Point(0, NearestStripHeight);
+            this.flowPanel.Width = this.ContentRegion.Width;
+            this.flowPanel.Height = flowHeight;
+
+            var y = NearestStripHeight + flowHeight;
 
             if (hereStripHeight > 0)
             {
-                bottomY -= hereStripHeight;
-
-                this.hereStripDividerY = bottomY;
+                this.hereStripDividerY = this.ContentRegion.Y + y;
                 this.hereStripDividerVisible = true;
 
-                var y = bottomY + HereDividerHeight + HereStripPadding;
+                var rowY = y + HereDividerHeight + HereStripPadding;
 
-                this.hereStripHeaderLabel.Location = new Point(4, y);
+                this.hereStripHeaderLabel.Location = new Point(4, rowY);
                 this.hereStripHeaderLabel.Width = this.ContentRegion.Width - 8;
-                y += HereHeaderHeight;
+                rowY += HereHeaderHeight;
 
                 foreach (var controls in this.hereStripRows)
                 {
-                    controls.Row.Location = new Point(8, y);
+                    controls.Row.Location = new Point(8, rowY);
                     controls.Row.Width = this.ContentRegion.Width - 16;
                     LayoutHereStripRow(controls);
-                    y += HereRowHeight;
+                    rowY += HereRowHeight;
                 }
+
+                y += hereStripHeight;
             }
             else
             {
                 this.hereStripDividerVisible = false;
             }
 
-            this.flowPanel.Location = new Point(0, NearestStripHeight);
-            this.flowPanel.Width = this.ContentRegion.Width;
-            this.flowPanel.Height = Math.Max(bottomY - NearestStripHeight, 0);
+            this.sessionSummaryLabel.Width = this.ContentRegion.Width;
+            this.sessionSummaryLabel.Location = new Point(0, y);
 
             this.noAchievementsLabel.Location = this.flowPanel.Location;
             this.noAchievementsLabel.Width = this.flowPanel.Width;

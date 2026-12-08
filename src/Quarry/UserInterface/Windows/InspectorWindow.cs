@@ -56,7 +56,7 @@ namespace Quarry.UserInterface.Windows
         private FlowPanel contentPanel;
         private bool isPinned;
         private bool wasResizing;
-        private int? userHeightCap;
+        private bool userSized;
 
         public InspectorWindow(
             ContentsManager contentsManager,
@@ -84,7 +84,7 @@ namespace Quarry.UserInterface.Windows
             this.manager = manager;
 
             var texture = contentsManager.GetTexture("window_blank.png");
-            this.ConstructWindow(texture, new Rectangle(0, 0, WindowWidth, WindowHeight), new Rectangle(0, 30, WindowWidth, WindowHeight - 30));
+            this.ConstructWindow(texture, new Rectangle(0, 0, WindowWidth, WindowHeight), new Rectangle(0, 30, WindowWidth, WindowHeight - 30 - 16)); // 16px keeps the resize corner clear of the content
 
             // Only the default (unpinned) instance persists a position -- SavesPosition/Id is Blish's own
             // per-window storage (independent of this module's persistanceStorage.json), and every pinned
@@ -146,7 +146,13 @@ namespace Quarry.UserInterface.Windows
             if (this.wasResizing)
             {
                 this.wasResizing = false;
-                this.userHeightCap = this.Size.Y;
+                this.userSized = true;
+            }
+
+            // After a drag the height is the user's.
+            if (this.userSized)
+            {
+                return;
             }
 
             var bottom = 0;
@@ -162,7 +168,7 @@ namespace Quarry.UserInterface.Windows
             // bottom already includes the panel's top padding; add the bottom padding and the window
             // frame (read off the window: ContentRegion starts 59px down, not 40).
             var chrome = this.Size.Y - this.ContentRegion.Height;
-            var target = MathHelper.Clamp(bottom + 12 + chrome, MinFitHeight, this.userHeightCap ?? MaxFitHeight);
+            var target = MathHelper.Clamp(bottom + 12 + chrome, MinFitHeight, MaxFitHeight);
 
             if (Math.Abs(this.Size.Y - target) > 1)
             {
