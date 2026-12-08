@@ -41,6 +41,12 @@ namespace Quarry.UserInterface.Controls
         private readonly bool isComplete;
         private readonly (int Current, int Max, string Text, string RemainingText, double Fraction) progress;
         private readonly string placeText;
+        // Nearest remaining objective on this map; its distance and the arrow follow the player live.
+        private readonly RemainingObjective nearestObjective;
+        private readonly string placeName;
+        private int placeMetres = -1;
+        private int placeWidthCache = -1;
+        private string livePlaceText;
         private readonly bool placeIsBold;
         private readonly string title;
 
@@ -100,6 +106,7 @@ namespace Quarry.UserInterface.Controls
             {
                 var top = nearest[0];
                 var distance = $"{top.DistanceMetres:F0} m{(top.GroundDistanceOnly ? " (ground)" : string.Empty)}";
+                this.nearestObjective = top;
 
                 // AreaHint (Phase 29 tier-2) is the only source of an actual sector/area name on a
                 // RemainingObjective -- everything else only carries a distance, not a place. Falling back
@@ -107,6 +114,7 @@ namespace Quarry.UserInterface.Controls
                 // change to thread a world position back out to CurrentMapService's sectors.
                 var place = top.AreaHint ?? top.Name;
 
+                this.placeName = place;
                 this.placeText = $"{place} · {distance}";
                 this.placeIsBold = true;
             }
@@ -351,7 +359,15 @@ namespace Quarry.UserInterface.Controls
             // Place row.
             var placeColor = this.placeIsBold ? UiStyle.TextSecondary : UiStyle.Rank;
             var placeWidth = bounds.Width - textX - Pad;
-            DrawShadowed(spriteBatch, this.placeText, UiStyle.BodyFont, new Rectangle(textX, Pad + 20, placeWidth, 18), placeColor);
+
+            if (this.nearestObjective != null)
+            {
+                this.PaintLivePlace(spriteBatch, textX, placeWidth, placeColor);
+            }
+            else
+            {
+                DrawShadowed(spriteBatch, this.placeText, UiStyle.BodyFont, new Rectangle(textX, Pad + 20, placeWidth, 18), placeColor);
+            }
 
             // Numerals / Complete, bottom-left.
             var numeralY = bounds.Height - Pad - 18;
@@ -439,6 +455,33 @@ namespace Quarry.UserInterface.Controls
             var shadowRect = new Rectangle(destRect.X + 1, destRect.Y + 1, destRect.Width, destRect.Height);
             spriteBatch.DrawStringOnCtrl(this, text, font, shadowRect, UiStyle.ShadowColor);
             spriteBatch.DrawStringOnCtrl(this, text, font, destRect, color);
+        }
+
+        // Arrow, then distance first so a long objective name can't push it off the card. The text is
+        // only re-measured when the whole-metre distance or the width changes.
+        private void PaintLivePlace(SpriteBatch spriteBatch, int textX, int placeWidth, Color color)
+        {
+            const int ArrowBox = 14;
+            var objective = this.nearestObjective;
+            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+            var dx = objective.Position.X - player.X;
+            var dy = objective.Position.Y - player.Y;
+            var dz = objective.GroundDistanceOnly ? 0 : objective.Position.Z - player.Z;
+            var metres = (int)System.Math.Round(System.Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            var textWidth = placeWidth - ArrowBox - 4;
+
+            if (metres != this.placeMetres || textWidth != this.placeWidthCache || this.livePlaceText == null)
+            {
+                this.placeMetres = metres;
+                this.placeWidthCache = textWidth;
+                var text = $"{(objective.GroundDistanceOnly ? "~" : string.Empty)}{metres} m{objective.HeightHint(player)} · {this.placeName}";
+                this.livePlaceText = StringUtils.TrimNameToWidth(text, textWidth, UiStyle.BodyFont);
+            }
+
+            var abs = this.AbsoluteBounds;
+            var centre = new Vector2(abs.X + textX + (ArrowBox / 2f), abs.Y + Pad + 20 + 9);
+            BearingArrow.DrawArrow(spriteBatch, centre, (ArrowBox / 2f) - 1f, objective.Position, color * this.AbsoluteOpacity(), 2f);
+            DrawShadowed(spriteBatch, this.livePlaceText, UiStyle.BodyFont, new Rectangle(textX + ArrowBox + 4, Pad + 20, textWidth, 18), color);
         }
 
         protected override void DisposeControl()
