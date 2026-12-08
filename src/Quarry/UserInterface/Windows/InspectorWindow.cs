@@ -34,6 +34,10 @@ namespace Quarry.UserInterface.Windows
         private const int ContentScrollbarAllowance = 14;
         private const int ImagePreviewHeight = 160;
         private const int ImageExpandedHeight = 320;
+        // The window's height follows its content within these bounds, then the content scrolls.
+        private const int MinFitHeight = 180;
+        private const int MaxFitHeight = 640;
+        private const int WindowTitleBarHeight = 40;
 
         private static readonly Logger Logger = Logger.GetLogger<InspectorWindow>();
 
@@ -51,7 +55,6 @@ namespace Quarry.UserInterface.Windows
         private AchievementTableEntry achievement;
         private int? objectiveIndex;
         private FlowPanel contentPanel;
-        private Label pinLabel;
         private bool isPinned;
 
         public InspectorWindow(
@@ -97,25 +100,6 @@ namespace Quarry.UserInterface.Windows
             // source) it overran the close button before the name even got interesting -- a fixed label
             // says what the window is instead.
             this.Title = "Inspector";
-
-            // UI-DESIGN calls for this at native size left of the close button, inside the title bar
-            // itself -- WindowBase2 has no such extension point, so it sits at the top-right of the
-            // content area instead. Flagged for ArranPell: same idea, different pixel.
-            this.pinLabel = new Label
-            {
-                Parent = this,
-                Text = "Pin",
-                Font = UiStyle.BodyFont,
-                Width = 40,
-                Height = 16,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Location = new Point(this.ContentRegion.Width - 44, 2),
-                BasicTooltipText = "Freeze this Inspector and open a fresh one on the next click",
-            };
-
-            UiStyle.ApplyShadow(this.pinLabel, UiStyle.TextSecondary);
-
-            this.pinLabel.Click += (s, e) => this.TogglePin();
         }
 
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
@@ -124,15 +108,57 @@ namespace Quarry.UserInterface.Windows
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
 
-        private void TogglePin()
+        private void TogglePin(StandardButton button)
         {
             this.isPinned = !this.isPinned;
-            this.pinLabel.Text = this.isPinned ? "Pinned" : "Pin";
-            UiStyle.ApplyShadow(this.pinLabel, this.isPinned ? UiStyle.NearDone : UiStyle.TextSecondary);
+            button.Text = this.isPinned ? "Pinned" : "Pin";
 
             if (this.isPinned)
             {
                 this.manager.NotifyPinned(this);
+            }
+        }
+
+        public override void UpdateContainer(GameTime gameTime)
+        {
+            base.UpdateContainer(gameTime);
+            this.FitHeightToContent();
+        }
+
+        // Sized to what this achievement actually has instead of a fixed 520px, most of it empty for a
+        // short entry. Width stays fixed.
+        private void FitHeightToContent()
+        {
+            if (this.contentPanel is null || !this.Visible)
+            {
+                return;
+            }
+
+            var bottom = 0;
+
+            foreach (var child in this.contentPanel.Children)
+            {
+                if (child.Visible)
+                {
+                    bottom = Math.Max(bottom, child.Bottom);
+                }
+            }
+
+            var target = MathHelper.Clamp(bottom + 12 + WindowTitleBarHeight, MinFitHeight, MaxFitHeight);
+
+            if (Math.Abs(this.Size.Y - target) > 1)
+            {
+                this.Size = new Point(this.Size.X, target);
+            }
+        }
+
+        protected override void OnResized(ResizedEventArgs e)
+        {
+            base.OnResized(e);
+
+            if (this.contentPanel != null)
+            {
+                this.contentPanel.Size = new Point(this.ContentRegion.Width, this.ContentRegion.Height);
             }
         }
 
@@ -594,9 +620,11 @@ namespace Quarry.UserInterface.Windows
                     TextColor = state == ChipState.TickedByYou ? UiStyle.ManualDone : UiStyle.TextSecondary,
                 };
 
-                var tooltip = state == ChipState.Confirmed ? "Confirmed by the API"
-                    : state == ChipState.TickedByYou ? "Ticked by you -- right-click to unmark"
-                    : "Not done -- right-click to mark done";
+                var stepName = entries[index].DisplayName?.Trim();
+                var heading = string.IsNullOrEmpty(stepName) ? $"Step {index + 1}" : $"Step {index + 1}: {stepName}";
+                var tooltip = heading + "\n" + (state == ChipState.Confirmed ? "Done (confirmed by the API)"
+                    : state == ChipState.TickedByYou ? "Ticked by you. Click for details; right-click to untick."
+                    : "Not done. Click for details; right-click to tick.");
 
                 chip.BasicTooltipText = tooltip;
                 numberLabel.BasicTooltipText = tooltip;
@@ -701,11 +729,17 @@ namespace Quarry.UserInterface.Windows
                     ? nearest.FirstOrDefault(o => o.Bit == bitIndex.Value)
                     : nearest.FirstOrDefault();
 
+            // Nothing nearby is the usual case on most maps; a line saying so is noise.
+            if (target is null && !unresolved)
+            {
+                return;
+            }
+
             var contentWidth = (this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance);
 
             var text = unresolved
                 ? "step not identified — this wiki row couldn't be matched to an API step"
-                : target is null ? "no route on this map" : $"{target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}";
+                : $"Nearest: {target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}";
 
             var label = new Label
             {
@@ -775,7 +809,13 @@ namespace Quarry.UserInterface.Windows
                 peekButton.Click += (s, e) => this.huntService.Peek(this.achievement.Id);
             }
 
-            if (this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
+            // Only when there is a waypoint to copy right now -- a button that answers "none known" was
+            // a dead end.
+            var waypointNow = this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id)
+                ? this.nearestObjectiveService.NearestWaypoint(this.achievement.Id, this.currentMapService.MapId, GameService.Gw2Mumble.PlayerCharacter.Position)
+                : null;
+
+            if (waypointNow != null)
             {
                 var copyWaypointButton = new StandardButton
                 {
@@ -783,6 +823,7 @@ namespace Quarry.UserInterface.Windows
                     Text = "Copy waypoint",
                     Width = 110,
                     Height = 26,
+                    BasicTooltipText = waypointNow.Describe(),
                 };
 
                 copyWaypointButton.Click += (s, e) =>
@@ -816,6 +857,17 @@ namespace Quarry.UserInterface.Windows
 
                 wikiButton.Click += (s, e) => _ = System.Diagnostics.Process.Start("https://wiki.guildwars2.com" + wikiLink);
             }
+
+            var pinButton = new StandardButton
+            {
+                Parent = actionsPanel,
+                Text = this.isPinned ? "Pinned" : "Pin",
+                Width = 70,
+                Height = 26,
+                BasicTooltipText = "Keep this Inspector open; the next click opens a new one",
+            };
+
+            pinButton.Click += (s, e) => this.TogglePin(pinButton);
         }
     }
 }
