@@ -176,6 +176,8 @@ namespace Quarry.Services
 
             foreach (var entry in newAchievementsById)
             {
+                entry.Value.BuildMapIndex();
+
                 foreach (var mapId in entry.Value.MapIds)
                 {
                     if (!byMapId.TryGetValue(mapId, out var ids))

@@ -116,13 +116,8 @@ namespace Quarry.Services
 
             if (this.markerPackIndexService.TryGet(achievementId, out var route))
             {
-                foreach (var objective in route.Objectives)
+                foreach (var objective in route.ObjectivesOnMap(mapId))
                 {
-                    if (objective.MapId != mapId)
-                    {
-                        continue;
-                    }
-
                     if (objective.Bit < 0)
                     {
                         hasRoute = true;
@@ -200,22 +195,36 @@ namespace Quarry.Services
             if (this.currentMapService.TryGetWaypoints(mapId, out var mapWaypoints))
             {
                 MapWaypoint best = null;
-                var bestDistance = float.MaxValue;
+                var bestDistanceSquared = float.MaxValue;
+
+                // Ground positions once, squared distances in the waypoints x objectives loop, one sqrt
+                // at the end: this runs on the Target List's 2 s refresh against up to a few hundred
+                // trail samples.
+                var remainingGround = new Vector2[remaining.Count];
+                for (var i = 0; i < remaining.Count; i++)
+                {
+                    var world = ObjectiveGeometry.ToWorld(remaining[i]);
+                    remainingGround[i] = new Vector2(world.X, world.Y);
+                }
 
                 foreach (var waypoint in mapWaypoints)
                 {
-                    var from = new Vector3(waypoint.World.X, waypoint.World.Y, 0f);
-                    var distance = remaining.Min(o => GroundDistance(from, o));
-
-                    if (distance < bestDistance)
+                    foreach (var objective in remainingGround)
                     {
-                        bestDistance = distance;
-                        best = waypoint;
+                        var distanceSquared = Vector2.DistanceSquared(waypoint.World, objective);
+
+                        if (distanceSquared < bestDistanceSquared)
+                        {
+                            bestDistanceSquared = distanceSquared;
+                            best = waypoint;
+                        }
                     }
                 }
 
                 if (best != null)
                 {
+                    var bestDistance = (float)System.Math.Sqrt(bestDistanceSquared);
+
                     return new WaypointSuggestion
                     {
                         Code = best.ChatLink,
@@ -240,9 +249,9 @@ namespace Quarry.Services
             var nearestPackDistance = float.MaxValue;
             var anchor = this.NearestRemainingPosition(route, achievementId, mapId, player) ?? player;
 
-            foreach (var objective in route.Objectives)
+            foreach (var objective in route.ObjectivesOnMap(mapId))
             {
-                if (objective.MapId != mapId || string.IsNullOrEmpty(objective.Waypoint))
+                if (string.IsNullOrEmpty(objective.Waypoint))
                 {
                     continue;
                 }
@@ -256,16 +265,6 @@ namespace Quarry.Services
             }
 
             return nearestCode is null ? null : new WaypointSuggestion { Code = nearestCode, WorthTaking = true };
-        }
-
-        // Waypoints and wiki coordinates have no height, so every comparison against one is on the
-        // ground plane.
-        private static float GroundDistance(Vector3 from, AchievementObjective objective)
-        {
-            var world = ObjectiveGeometry.ToWorld(objective);
-            var dx = from.X - world.X;
-            var dy = from.Y - world.Y;
-            return (float)System.Math.Sqrt((dx * dx) + (dy * dy));
         }
 
         // The objectives on this map that still count as "left to do", under one rule shared by the
@@ -297,13 +296,8 @@ namespace Quarry.Services
 
             if (route != null)
             {
-                foreach (var objective in route.Objectives)
+                foreach (var objective in route.ObjectivesOnMap(mapId))
                 {
-                    if (objective.MapId != mapId)
-                    {
-                        continue;
-                    }
-
                     if (objective.Bit < 0)
                     {
                         untagged.Add(objective);

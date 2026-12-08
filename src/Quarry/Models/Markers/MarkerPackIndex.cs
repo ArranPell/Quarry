@@ -34,6 +34,42 @@ namespace Quarry.Models.Markers
         public HashSet<string> Waypoints { get; set; } = new HashSet<string>();
 
         public HashSet<string> Packs { get; set; } = new HashSet<string>();
+
+        // Objectives grouped by map, so per-map callers (the Target List's 2 s refresh, Here's guidance
+        // badge) walk only this map's markers instead of every trail sample on every map. Built once by
+        // MarkerPackIndexService.ApplyIndex before the route is published; a method and a private field
+        // so the cache JSON never sees it.
+        private Dictionary<int, List<AchievementObjective>> objectivesByMapId;
+
+        public IReadOnlyList<AchievementObjective> ObjectivesOnMap(int mapId)
+        {
+            var byMap = this.objectivesByMapId;
+
+            if (byMap is null)
+            {
+                return this.Objectives.FindAll(o => o.MapId == mapId);
+            }
+
+            return byMap.TryGetValue(mapId, out var objectives) ? objectives : (IReadOnlyList<AchievementObjective>)Array.Empty<AchievementObjective>();
+        }
+
+        public void BuildMapIndex()
+        {
+            var byMap = new Dictionary<int, List<AchievementObjective>>();
+
+            foreach (var objective in this.Objectives)
+            {
+                if (!byMap.TryGetValue(objective.MapId, out var list))
+                {
+                    list = new List<AchievementObjective>();
+                    byMap[objective.MapId] = list;
+                }
+
+                list.Add(objective);
+            }
+
+            this.objectivesByMapId = byMap;
+        }
     }
 
     // One marker or trail tagged (directly or via an ancestor category) with this achievement's id.
