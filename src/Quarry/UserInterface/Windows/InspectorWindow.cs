@@ -51,6 +51,9 @@ namespace Quarry.UserInterface.Windows
         private readonly IAchievementTrackerService achievementTrackerService;
         private readonly IGuidanceService guidanceService;
         private int? actionBit;
+        // The guide can change from the Target List or a keybind while this page is open.
+        private StandardButton guideButton;
+        private Func<bool> isGuiding;
         private readonly IInspectorWindowManager manager;
 
         private AchievementTableEntry achievement;
@@ -137,6 +140,16 @@ namespace Quarry.UserInterface.Windows
             base.UpdateContainer(gameTime);
             this.FitHeightToContent();
             this.TickNextLine(gameTime);
+
+            if (this.guideButton?.Parent != null)
+            {
+                var text = this.isGuiding() ? "Stop guiding" : "Guide me";
+
+                if (this.guideButton.Text != text)
+                {
+                    this.guideButton.Text = text;
+                }
+            }
         }
 
         // Same pacing as the Target List: 4Hz while the player moves, every 2s when standing still.
@@ -248,6 +261,7 @@ namespace Quarry.UserInterface.Windows
         private void RebuildContent()
         {
             this.contentPanel?.Dispose();
+            this.guideButton = null;
 
             this.contentPanel = new FlowPanel
             {
@@ -984,14 +998,15 @@ namespace Quarry.UserInterface.Windows
                     if (IsGuiding())
                     {
                         this.guidanceService.ClearFocus();
-                        guideButton.Text = "Guide me";
                     }
                     else
                     {
                         this.guidanceService.Focus(achievementId, bit);
-                        guideButton.Text = "Stop guiding";
                     }
                 };
+
+                this.guideButton = guideButton;
+                this.isGuiding = IsGuiding;
             }
 
             var wikiLink = entryLink ?? this.achievement.Link;
