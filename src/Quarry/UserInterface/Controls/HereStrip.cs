@@ -281,6 +281,12 @@ namespace Quarry.UserInterface.Controls
 
         private void LayoutRows()
         {
+            // Panel's constructor sizes the control before ours has built the header label.
+            if (this.headerLabel is null)
+            {
+                return;
+            }
+
             this.headerLabel.Width = Math.Max(this.Width - 8, 0);
             var y = DividerHeight + TopPadding + HeaderHeight;
 
