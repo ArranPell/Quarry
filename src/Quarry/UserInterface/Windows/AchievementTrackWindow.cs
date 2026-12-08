@@ -611,10 +611,8 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
-        // No bearing arrow: RemainingObjective carries a distance but no world position to compute one
-        // from, and adding one is a NearestObjectiveService change, which Batch F rules out (same
-        // limitation as the Inspector's place line, Phase 45). Returns the top remaining objective (or
-        // null) so RefreshNearestObjectives can track the account-wide nearest without a second lookup.
+        // Returns the top remaining objective (or null) so RefreshNearestObjectives can track the
+        // account-wide nearest without a second lookup.
         private RemainingObjective RefreshNearestForAchievement(int achievementId)
         {
             if (!this.rowControlsById.TryGetValue(achievementId, out var rowControls))

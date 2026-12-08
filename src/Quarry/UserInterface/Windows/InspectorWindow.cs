@@ -798,10 +798,6 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
-        // No bearing arrow: Blish 1.3.0 does expose the avatar's facing vector (GameService.Gw2Mumble.
-        // PlayerCharacter.Forward, confirmed against source), but RemainingObjective/NearestObjectiveService
-        // carry only a distance, not a world position to compute a bearing from -- adding one is a
-        // NearestObjectiveService change, and Batch F rules those out. Distance alone still works.
         // Built whenever the achievement has mapped objectives anywhere, hidden while none is on this
         // map; UpdateNextLine keeps the distance live as the player moves (and shows the line on arrival).
         private void BuildNextLine(int? bitIndex)
