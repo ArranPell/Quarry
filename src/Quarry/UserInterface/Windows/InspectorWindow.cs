@@ -56,6 +56,8 @@ namespace Quarry.UserInterface.Windows
         private FlowPanel contentPanel;
         private bool isPinned;
         private Label nextLine;
+        private Panel nextLineRow;
+        private BearingArrow nextLineArrow;
         private int? nextLineBit;
         private double nextLineTimer;
         private double nextLineIdleTimer;
@@ -775,19 +777,37 @@ namespace Quarry.UserInterface.Windows
         private void BuildNextLine(int? bitIndex)
         {
             this.nextLine = null;
+            this.nextLineRow = null;
 
             if (this.achievementService.PlayerAchievements is null || !this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
             {
                 return;
             }
 
-            this.nextLine = new Label
+            var width = this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance;
+
+            this.nextLineRow = new Panel
             {
                 Parent = this.contentPanel,
+                Width = width,
+                HeightSizingMode = SizingMode.AutoSize,
+            };
+
+            this.nextLineArrow = new BearingArrow
+            {
+                Parent = this.nextLineRow,
+                Size = new Point(18, 18),
+                Location = new Point(0, 0),
+            };
+
+            this.nextLine = new Label
+            {
+                Parent = this.nextLineRow,
                 Font = UiStyle.BodyFont,
                 WrapText = true,
                 AutoSizeHeight = true,
-                Width = this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance,
+                Location = new Point(24, 0),
+                Width = width - 24,
             };
 
             this.nextLineBit = bitIndex;
@@ -798,7 +818,7 @@ namespace Quarry.UserInterface.Windows
         {
             var label = this.nextLine;
 
-            if (label is null || label.Parent is null)
+            if (label is null || this.nextLineRow?.Parent is null)
             {
                 return;
             }
@@ -820,9 +840,9 @@ namespace Quarry.UserInterface.Windows
             // Nothing nearby is the usual case on most maps; a line saying so is noise.
             var show = unresolved || target != null;
 
-            if (label.Visible != show)
+            if (this.nextLineRow.Visible != show)
             {
-                label.Visible = show;
+                this.nextLineRow.Visible = show;
                 // Re-flow so the rows below move to make room (or close the gap).
                 this.contentPanel.RecalculateLayout();
             }
@@ -832,9 +852,14 @@ namespace Quarry.UserInterface.Windows
                 return;
             }
 
+            var here = GameService.Gw2Mumble.PlayerCharacter.Position;
+            this.nextLineArrow.Target = target?.Position;
+            this.nextLineArrow.Visible = target != null;
+            label.Location = new Point(target != null ? 24 : 0, 0);
+
             label.Text = unresolved
                 ? "step not identified — this wiki row couldn't be matched to an API step"
-                : $"Nearest: {target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}";
+                : $"Nearest: {target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}{target.HeightHint(here)}";
 
             UiStyle.ApplyShadow(label, target is null ? UiStyle.Rank : UiStyle.TextPrimary);
         }

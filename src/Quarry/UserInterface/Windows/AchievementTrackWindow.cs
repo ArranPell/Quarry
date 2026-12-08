@@ -91,6 +91,7 @@ namespace Quarry.UserInterface.Windows
         private Label noAchievementsLabel;
         private Label sessionSummaryLabel;
         private Label nearestStripLabel;
+        private Quarry.UserInterface.Controls.BearingArrow nearestArrow;
         private Image nearestWaypointIcon;
         private Image openQuarryIcon;
         private Label openQuarryLabel;
@@ -895,6 +896,7 @@ namespace Quarry.UserInterface.Windows
             if (objective is null)
             {
                 this.nearestStripLabel.Visible = false;
+                this.nearestArrow.Visible = false;
                 this.nearestWaypointIcon.Visible = false;
                 this.openQuarryIcon.Visible = false;
                 this.openQuarryLabel.Visible = true;
@@ -902,13 +904,16 @@ namespace Quarry.UserInterface.Windows
             }
 
             this.nearestStripLabel.Visible = true;
+            this.nearestArrow.Visible = true;
+            this.nearestArrow.Target = objective.Position;
             this.openQuarryIcon.Visible = true;
             this.openQuarryLabel.Visible = false;
-            var suffix = objective.GroundDistanceOnly ? $" · ~{objective.DistanceMetres:F0} m" : $" · {objective.DistanceMetres:F0} m";
-            this.nearestStripLabel.Text = $"NEAREST  {objective.Name}{suffix}";
 
             var mapId = this.currentMapService.MapId;
             var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+            var suffix = objective.GroundDistanceOnly ? $" · ~{objective.DistanceMetres:F0} m" : $" · {objective.DistanceMetres:F0} m";
+            this.nearestStripLabel.Text = $"{objective.Name}{suffix}{objective.HeightHint(player)}";
+            this.nearestStripLabel.BasicTooltipText = "Nearest objective. The arrow points the way relative to your camera.";
             var suggestion = this.nearestObjectiveService.NearestWaypoint(achievementId, mapId, player);
 
             this.nearestWaypointIcon.Visible = suggestion != null;
@@ -1007,11 +1012,20 @@ namespace Quarry.UserInterface.Windows
 
             this.Size = new Point(this.windowSize.X, this.windowSize.Y + WindowTitleBarHeight);
 
+            // Direction to the nearest objective, relative to the camera; repainted every frame.
+            this.nearestArrow = new Quarry.UserInterface.Controls.BearingArrow()
+            {
+                Parent = this,
+                Location = new Point(4, 4),
+                Size = new Point(20, 20),
+                Visible = false,
+            };
+
             this.nearestStripLabel = new Label()
             {
                 Parent = this,
-                Location = new Point(4, 0),
-                Width = this.ContentRegion.Width - 96,
+                Location = new Point(28, 0),
+                Width = this.ContentRegion.Width - 120,
                 Height = NearestStripHeight,
                 Font = UiStyle.SectionFont,
                 Visible = false,
@@ -1191,7 +1205,7 @@ namespace Quarry.UserInterface.Windows
                 return;
             }
 
-            this.nearestStripLabel.Width = this.ContentRegion.Width - 96;
+            this.nearestStripLabel.Width = this.ContentRegion.Width - 120;
             this.nearestWaypointIcon.Location = new Point(this.ContentRegion.Width - 72, 4);
             this.openQuarryIcon.Location = new Point(this.ContentRegion.Width - 46, 4);
             this.menuGlyph.Location = new Point(this.ContentRegion.Width - 20, 0);

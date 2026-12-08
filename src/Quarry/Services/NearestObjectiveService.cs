@@ -63,6 +63,7 @@ namespace Quarry.Services
                             Waypoint = objective.Waypoint,
                             GroundDistanceOnly = objective.HeightUnknown,
                             AreaHint = objective.SectorName,
+                            Position = ObjectiveGeometry.ToWorld(objective),
                         };
                     }
 
@@ -93,6 +94,7 @@ namespace Quarry.Services
                     Waypoint = objective.Waypoint,
                     GroundDistanceOnly = objective.HeightUnknown,
                     AreaHint = objective.SectorName,
+                    Position = ObjectiveGeometry.ToWorld(objective),
                 };
             }
 
