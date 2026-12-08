@@ -38,7 +38,11 @@ namespace Quarry.UserInterface.Windows
         private const int DefaultWindowWidth = 300;
         private const int DropEyeSize = 14;
         private const int WaypointIconSize = 20;
-        private const double NearestRefreshIntervalSeconds = 2.0;
+        // Distances follow the player at 4Hz while moving; standing still only refreshes every 2s
+        // (progress or pack changes), so an idle window costs next to nothing.
+        private const double NearestRefreshIntervalSeconds = 0.25;
+        private const double NearestIdleRefreshSeconds = 2.0;
+        private const float NearestMoveThresholdMetres = 0.5f;
         // Phase 35: the Here strip -- top 3 candidates for the current map, always on (Phase 36's
         // ShowHereStrip toggle was retired before it existed). One 24px header line plus up to three
         // 24px rows, above the session-summary line.
@@ -77,6 +81,8 @@ namespace Quarry.UserInterface.Windows
         private readonly List<(Panel Row, Label NameLabel, Label ProgressLabel, Label AddLabel, Label MoreLabel, ContextMenuStrip Menu, string Name)> hereStripRows = new List<(Panel, Label, Label, Label, Label, ContextMenuStrip, string)>();
         private readonly CancellationTokenSource hereStripCts = new CancellationTokenSource();
         private double nearestRefreshAccumulator;
+        private double nearestIdleAccumulator;
+        private Vector3 lastNearestPosition;
         private int hereStripRequestSequence;
         private int hereStripDividerY;
         private bool hereStripDividerVisible;
@@ -718,7 +724,19 @@ namespace Quarry.UserInterface.Windows
                 return;
             }
 
+            this.nearestIdleAccumulator += this.nearestRefreshAccumulator;
             this.nearestRefreshAccumulator = 0;
+
+            var position = GameService.Gw2Mumble.PlayerCharacter.Position;
+            var moved = Vector3.DistanceSquared(position, this.lastNearestPosition) > NearestMoveThresholdMetres * NearestMoveThresholdMetres;
+
+            if (!moved && this.nearestIdleAccumulator < NearestIdleRefreshSeconds)
+            {
+                return;
+            }
+
+            this.lastNearestPosition = position;
+            this.nearestIdleAccumulator = 0;
             this.RefreshNearestObjectives();
         }
 
