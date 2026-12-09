@@ -17,7 +17,9 @@ namespace Quarry.UserInterface.Windows
     {
         // Phase 42: now the resize *clamp*, not a one-time fixed size -- CanResize lets the user go past
         // either bound by hand, but a script/settings-file value can't push the window off a usable size.
-        private static readonly Point MinWindowSize = new Point(900, 680);
+        // WindowBase2's SIDEBAR_WIDTH (46) plus its 3px offset.
+        private const int TabSidebarWidth = 49;
+        private static readonly Point MinWindowSize = new Point(900, 480);
         private static readonly Point MaxWindowSize = new Point(1200, 1100);
 
         // Slack left around the window so it can't open with its edges off-screen at Module's default
@@ -43,7 +45,9 @@ namespace Quarry.UserInterface.Windows
             : base(
                 contentsManager.GetTexture("window_blank.png"),
                 new Rectangle(0, 0, 900, 640),
-                new Rectangle(95, 42, 821, 592))
+                // Content used to end 16px past the window's right edge (clipping the right column)
+                // and start 95px in, leaving a dead band beside the tabs.
+                new Rectangle(TabSidebarWidth + 18, 42, 900 - TabSidebarWidth - 18 - 8, 592))
         {
             this.Title = "Quarry";
             this.Emblem = contentsManager.GetTexture("achievement_icon.png");
@@ -117,7 +121,7 @@ namespace Quarry.UserInterface.Windows
         // against Blish v1.3.0 source), so this override is safe to add here.
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
-            WindowBodyPainter.PaintBody(spriteBatch, this, this.ContentRegion, showLeftAccent: true);
+            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this, TabSidebarWidth), showLeftAccent: true);
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
     }

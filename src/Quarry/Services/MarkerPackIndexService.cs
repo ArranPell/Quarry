@@ -164,7 +164,20 @@ namespace Quarry.Services
             {
                 var cacheFile = new MarkerPackIndexCacheFile { Schema = CacheSchema, Packs = packCacheEntries, AchievementsById = achievementsById };
                 _ = Directory.CreateDirectory(Path.GetDirectoryName(cacheFilePath));
-                File.WriteAllText(cacheFilePath, JsonSerializer.Serialize(cacheFile));
+
+                // Written to a temp name first so a crash mid-write can't leave a truncated cache behind.
+                // UTF-8 bytes rather than a string (half the memory). Not the Stream overloads: the
+                // synchronous ones deadlock inside Blish on this background path (see HereService).
+                var tempPath = cacheFilePath + ".tmp";
+                File.WriteAllBytes(tempPath, JsonSerializer.SerializeToUtf8Bytes(cacheFile));
+
+                File.Copy(tempPath, cacheFilePath, overwrite: true);
+                File.Delete(tempPath);
+            }
+            catch (OperationCanceledException)
+            {
+                // Module unloading mid-write; LoadAsync swallows this. The .tmp is overwritten next time.
+                throw;
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -187,6 +200,8 @@ namespace Quarry.Services
 
             foreach (var entry in newAchievementsById)
             {
+                entry.Value.BuildMapIndex();
+
                 foreach (var mapId in entry.Value.MapIds)
                 {
                     if (!byMapId.TryGetValue(mapId, out var ids))
@@ -494,6 +509,10 @@ namespace Quarry.Services
             {
                 var cache = JsonSerializer.Deserialize<MarkerPackIndexCacheFile>(File.ReadAllText(cacheFilePath));
                 return cache?.Schema == CacheSchema ? cache : null;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {

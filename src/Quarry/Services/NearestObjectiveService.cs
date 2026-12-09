@@ -4,6 +4,7 @@ using Quarry.Models.Markers;
 using Quarry.WikiData.Achievement;
 using Blish_HUD;
 using Microsoft.Xna.Framework;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -23,6 +24,13 @@ namespace Quarry.Services
         private readonly ICurrentMapService currentMapService;
         private readonly Logger logger;
 
+        // What's left on a map doesn't depend on where you stand, but the distance refresh asks 4x a
+        // second from both the Target List and the guide. Cached briefly, and dropped outright on any
+        // progress, map or pack change; the TTL covers sources with no event (wiki sector lookups).
+        private static readonly TimeSpan RemainingCacheTtl = TimeSpan.FromSeconds(1);
+        private readonly object remainingCacheSync = new object();
+        private readonly Dictionary<(int AchievementId, int MapId), (List<AchievementObjective> Objectives, DateTime At)> remainingCache = new Dictionary<(int, int), (List<AchievementObjective>, DateTime)>();
+
         public NearestObjectiveService(IMarkerPackIndexService markerPackIndexService, IAchievementService achievementService, IBitAlignmentService bitAlignmentService, IWikiLocationService wikiLocationService, ICurrentMapService currentMapService, Logger logger)
         {
             this.currentMapService = currentMapService;
@@ -30,6 +38,10 @@ namespace Quarry.Services
             this.markerPackIndexService = markerPackIndexService;
             this.achievementService = achievementService;
             this.bitAlignmentService = bitAlignmentService;
+
+            this.achievementService.PlayerAchievementsLoaded += this.ClearRemainingCache;
+            this.markerPackIndexService.Changed += this.ClearRemainingCache;
+            this.currentMapService.Changed += this.ClearRemainingCache;
             this.wikiLocationService = wikiLocationService;
         }
 
@@ -63,6 +75,7 @@ namespace Quarry.Services
                             Waypoint = objective.Waypoint,
                             GroundDistanceOnly = objective.HeightUnknown,
                             AreaHint = objective.SectorName,
+                            Position = ObjectiveGeometry.ToWorld(objective),
                         };
                     }
 
@@ -80,7 +93,9 @@ namespace Quarry.Services
                 // The achievement panel lists these steps in the same row order -- prefixing the number
                 // (1-based, matching how the panel reads) is what actually lets you match "the step I
                 // just did" against the tooltip's list of similar-sounding remaining steps.
-                var name = rowDisplayName != null ? $"{row + 1}. {rowDisplayName}" : $"objective #{objective.Bit}";
+                var name = rowDisplayName == null ? $"objective #{objective.Bit}"
+                    : System.Text.RegularExpressions.Regex.IsMatch(rowDisplayName, $@"^{row + 1}\s*[.\-–:]") ? rowDisplayName // wiki already numbers it ("30 - ...")
+                    : $"{row + 1}. {rowDisplayName}";
 
                 nearestByBit[objective.Bit] = new RemainingObjective
                 {
@@ -93,6 +108,7 @@ namespace Quarry.Services
                     Waypoint = objective.Waypoint,
                     GroundDistanceOnly = objective.HeightUnknown,
                     AreaHint = objective.SectorName,
+                    Position = ObjectiveGeometry.ToWorld(objective),
                 };
             }
 
@@ -102,7 +118,8 @@ namespace Quarry.Services
                 result.Add(nearestUntagged);
             }
 
-            return result.OrderBy(r => r.DistanceMetres).ToList();
+            result.Sort((a, b) => a.DistanceMetres.CompareTo(b.DistanceMetres));
+            return result;
         }
 
         // Phase 26. Lives here rather than in a service of its own because it answers the same question
@@ -116,13 +133,8 @@ namespace Quarry.Services
 
             if (this.markerPackIndexService.TryGet(achievementId, out var route))
             {
-                foreach (var objective in route.Objectives)
+                foreach (var objective in route.ObjectivesOnMap(mapId))
                 {
-                    if (objective.MapId != mapId)
-                    {
-                        continue;
-                    }
-
                     if (objective.Bit < 0)
                     {
                         hasRoute = true;
@@ -200,22 +212,36 @@ namespace Quarry.Services
             if (this.currentMapService.TryGetWaypoints(mapId, out var mapWaypoints))
             {
                 MapWaypoint best = null;
-                var bestDistance = float.MaxValue;
+                var bestDistanceSquared = float.MaxValue;
+
+                // Ground positions once, squared distances in the waypoints x objectives loop, one sqrt
+                // at the end: this runs on the Target List's 2 s refresh against up to a few hundred
+                // trail samples.
+                var remainingGround = new Vector2[remaining.Count];
+                for (var i = 0; i < remaining.Count; i++)
+                {
+                    var world = ObjectiveGeometry.ToWorld(remaining[i]);
+                    remainingGround[i] = new Vector2(world.X, world.Y);
+                }
 
                 foreach (var waypoint in mapWaypoints)
                 {
-                    var from = new Vector3(waypoint.World.X, waypoint.World.Y, 0f);
-                    var distance = remaining.Min(o => GroundDistance(from, o));
-
-                    if (distance < bestDistance)
+                    foreach (var objective in remainingGround)
                     {
-                        bestDistance = distance;
-                        best = waypoint;
+                        var distanceSquared = Vector2.DistanceSquared(waypoint.World, objective);
+
+                        if (distanceSquared < bestDistanceSquared)
+                        {
+                            bestDistanceSquared = distanceSquared;
+                            best = waypoint;
+                        }
                     }
                 }
 
                 if (best != null)
                 {
+                    var bestDistance = (float)System.Math.Sqrt(bestDistanceSquared);
+
                     return new WaypointSuggestion
                     {
                         Code = best.ChatLink,
@@ -240,9 +266,9 @@ namespace Quarry.Services
             var nearestPackDistance = float.MaxValue;
             var anchor = this.NearestRemainingPosition(route, achievementId, mapId, player) ?? player;
 
-            foreach (var objective in route.Objectives)
+            foreach (var objective in route.ObjectivesOnMap(mapId))
             {
-                if (objective.MapId != mapId || string.IsNullOrEmpty(objective.Waypoint))
+                if (string.IsNullOrEmpty(objective.Waypoint))
                 {
                     continue;
                 }
@@ -258,16 +284,6 @@ namespace Quarry.Services
             return nearestCode is null ? null : new WaypointSuggestion { Code = nearestCode, WorthTaking = true };
         }
 
-        // Waypoints and wiki coordinates have no height, so every comparison against one is on the
-        // ground plane.
-        private static float GroundDistance(Vector3 from, AchievementObjective objective)
-        {
-            var world = ObjectiveGeometry.ToWorld(objective);
-            var dx = from.X - world.X;
-            var dy = from.Y - world.Y;
-            return (float)System.Math.Sqrt((dx * dx) + (dy * dy));
-        }
-
         // The objectives on this map that still count as "left to do", under one rule shared by the
         // Next line, the waypoint anchor and the guidance badge so they can never disagree.
         //
@@ -281,7 +297,39 @@ namespace Quarry.Services
         // "nearest" thing left in an area you have already cleared -- found in the load-test, where an
         // untagged pack's trail sent the player back over finished ground while tagged objectives showed
         // what remained elsewhere on the map.
+        private void ClearRemainingCache()
+        {
+            lock (this.remainingCacheSync)
+            {
+                this.remainingCache.Clear();
+            }
+        }
+
+        // Callers only read the returned list; it is shared through the cache.
         private List<AchievementObjective> RemainingOnMap(AchievementRoute route, int achievementId, int mapId)
+        {
+            var key = (achievementId, mapId);
+            var now = DateTime.UtcNow;
+
+            lock (this.remainingCacheSync)
+            {
+                if (this.remainingCache.TryGetValue(key, out var cached) && now - cached.At < RemainingCacheTtl)
+                {
+                    return cached.Objectives;
+                }
+            }
+
+            var computed = this.ComputeRemainingOnMap(route, achievementId, mapId);
+
+            lock (this.remainingCacheSync)
+            {
+                this.remainingCache[key] = (computed, now);
+            }
+
+            return computed;
+        }
+
+        private List<AchievementObjective> ComputeRemainingOnMap(AchievementRoute route, int achievementId, int mapId)
         {
             // A finished achievement has nothing left anywhere, and must never fall through to the
             // untagged fallback below -- doing so made a completed collection keep a live "Next: … 7 m"
@@ -297,13 +345,8 @@ namespace Quarry.Services
 
             if (route != null)
             {
-                foreach (var objective in route.Objectives)
+                foreach (var objective in route.ObjectivesOnMap(mapId))
                 {
-                    if (objective.MapId != mapId)
-                    {
-                        continue;
-                    }
-
                     if (objective.Bit < 0)
                     {
                         untagged.Add(objective);

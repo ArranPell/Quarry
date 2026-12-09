@@ -40,6 +40,12 @@ namespace Quarry
         private SettingEntry<HereGuidanceFilter> hereGuidanceFilter;
         private SettingEntry<int> hereCap;
         private SettingEntry<KeyBinding> toggleTrackWindowKeyBind;
+        private SettingEntry<KeyBinding> guideNextKeyBind;
+        private SettingEntry<KeyBinding> tickArrivedKeyBind;
+        private SettingEntry<KeyBinding> toggleScreenArrowKeyBind;
+        private SettingEntry<ScreenArrowMode> screenArrowMode;
+        private ScreenArrowMode lastScreenArrowOnMode = ScreenArrowMode.WhenGuiding;
+        private Quarry.UserInterface.Controls.ScreenGuide screenGuide;
         private bool suppressNextHereToast = true;
         private static readonly TimeSpan HereToastCooldown = TimeSpan.FromMinutes(10);
         private readonly Dictionary<int, DateTime> lastHereToastByMapId = new Dictionary<int, DateTime>();
@@ -76,6 +82,12 @@ namespace Quarry
             this.toggleTrackWindowKeyBind.Value.BlockSequenceFromGw2 = true;
             this.toggleTrackWindowKeyBind.Value.Enabled = true;
 
+            this.screenArrowMode = settings.DefineSetting("ScreenArrowMode", ScreenArrowMode.WhenGuiding, () => "On-screen arrow", () => "An arrow and distance under your crosshair. WhenGuiding = only after you pick a target (Guide me, a row's arrow, or the Guide next keybind); Always = also for the nearest Target List objective.");
+
+            this.guideNextKeyBind = DefineKeyBind(settings, "GuideNextTarget", "Guide next target", "Steps the guide through Target List achievements on this map, nearest first, then back to plain nearest.");
+            this.tickArrivedKeyBind = DefineKeyBind(settings, "TickArrivedStep", "Tick the step you're at", "When the guide says you've arrived, marks that step done for you until the API confirms it.");
+            this.toggleScreenArrowKeyBind = DefineKeyBind(settings, "ToggleScreenArrow", "Toggle on-screen arrow", "Turns the on-screen arrow off and back on.");
+
             this.bitAlignmentValidation = settings.DefineSetting("BitAlignmentValidation", false, () => "Validate bit alignment (debug)", () => "One-time startup check: aligns every collection/objective achievement and logs a summary, including a comparison against the old hand-written table. Leave off unless debugging \"what's left\" text.");
 
             this.huntMode = settings.DefineSetting("HuntMode", false, () => "Hunt mode", () => "Tracking a guided achievement turns its Pathing routes on; untracking (or completing it) turns off only what we turned on. Requires the Pathing module.");
@@ -88,6 +100,41 @@ namespace Quarry
             this.hereCap.SetRange(5, 15);
 
             this.huntRevertOnUnload = settings.DefineSetting("HuntRevertOnUnload", false, () => "Revert hunt routes on disable", () => "Turn off every route this module enabled when the module is disabled. Leave off to keep routes visible in Pathing across a restart.");
+        }
+
+        private static SettingEntry<KeyBinding> DefineKeyBind(SettingCollection settings, string key, string name, string description)
+        {
+            var entry = settings.DefineSetting(key, new KeyBinding(), () => name, () => description);
+            entry.Value.BlockSequenceFromGw2 = true;
+            entry.Value.Enabled = true;
+            return entry;
+        }
+
+        private void GuideNextKeyBind_Activated(object sender, EventArgs e) => this.dependencyInjectionContainer.GuidanceService?.FocusNext();
+
+        private void TickArrivedKeyBind_Activated(object sender, EventArgs e) => this.dependencyInjectionContainer.GuidanceService?.TickArrived();
+
+        private void ToggleScreenArrowKeyBind_Activated(object sender, EventArgs e)
+        {
+            if (this.screenArrowMode.Value == ScreenArrowMode.Off)
+            {
+                this.screenArrowMode.Value = this.lastScreenArrowOnMode;
+            }
+            else
+            {
+                this.lastScreenArrowOnMode = this.screenArrowMode.Value;
+                this.screenArrowMode.Value = ScreenArrowMode.Off;
+            }
+
+            ScreenNotification.ShowNotification(this.screenArrowMode.Value == ScreenArrowMode.Off ? "On-screen arrow off" : "On-screen arrow on");
+        }
+
+        private void ScreenArrowMode_SettingChanged(object sender, ValueChangedEventArgs<ScreenArrowMode> e)
+        {
+            if (this.screenGuide != null)
+            {
+                this.screenGuide.Mode = e.NewValue;
+            }
         }
 
         protected override void Initialize()
@@ -183,7 +230,8 @@ namespace Quarry
                     this.dependencyInjectionContainer.HereExclusionService,
                     this.hereCap,
                     this.logger,
-                    this.OpenOverview)
+                    this.OpenOverview,
+                    this.dependencyInjectionContainer.GuidanceService)
                 {
                     Parent = GameService.Graphics.SpriteScreen,
                 };
@@ -403,7 +451,7 @@ namespace Quarry
                     return;
                 }
 
-                var name = this.dependencyInjectionContainer.AchievementService.Achievements?.FirstOrDefault(a => a.Id == achievementId)?.Name ?? $"#{achievementId}";
+                var name = this.dependencyInjectionContainer.AchievementService.AchievementsById.TryGetValue(achievementId, out var achievement) ? achievement.Name : $"#{achievementId}";
                 this.dependencyInjectionContainer.AchievementTrackerService.RemoveAchievement(achievementId);
 
                 ScreenNotification.ShowNotification($"Done: {name}");
@@ -484,6 +532,20 @@ namespace Quarry
 
             this.showCornerIcon.SettingChanged += this.ShowCornerIcon_SettingChanged;
             this.toggleTrackWindowKeyBind.Value.Activated += this.ToggleTrackWindowKeyBind_Activated;
+            this.guideNextKeyBind.Value.Activated += this.GuideNextKeyBind_Activated;
+            this.tickArrivedKeyBind.Value.Activated += this.TickArrivedKeyBind_Activated;
+            this.toggleScreenArrowKeyBind.Value.Activated += this.ToggleScreenArrowKeyBind_Activated;
+            this.screenArrowMode.SettingChanged += this.ScreenArrowMode_SettingChanged;
+
+            if (this.screenArrowMode.Value != ScreenArrowMode.Off)
+            {
+                this.lastScreenArrowOnMode = this.screenArrowMode.Value;
+            }
+
+            this.screenGuide = new Quarry.UserInterface.Controls.ScreenGuide(this.dependencyInjectionContainer.GuidanceService)
+            {
+                Mode = this.screenArrowMode.Value,
+            };
 
             if (this.dependencyInjectionContainer.PersistenceService.Get().ShowTrackWindow)
             {
@@ -497,6 +559,13 @@ namespace Quarry
         protected override void Update(GameTime gameTime)
         {
             this.dependencyInjectionContainer?.InspectorWindowManager?.Update();
+
+            // One shared guide for the Target List strip, the Inspector button and the on-screen arrow;
+            // only worth computing while actually in the world.
+            if (GameService.Gw2Mumble.IsAvailable && GameService.GameIntegration.Gw2Instance.IsInGame)
+            {
+                this.dependencyInjectionContainer?.GuidanceService?.Update(gameTime);
+            }
 
             if (GameService.Gw2Mumble.IsAvailable && this.window != null)
             {
@@ -543,6 +612,18 @@ namespace Quarry
             this.toggleTrackWindowKeyBind.Value.Enabled = false;
             this.toggleTrackWindowKeyBind.Value.Activated -= this.ToggleTrackWindowKeyBind_Activated;
 
+            foreach (var keyBind in new[] { this.guideNextKeyBind, this.tickArrivedKeyBind, this.toggleScreenArrowKeyBind })
+            {
+                keyBind.Value.Enabled = false;
+            }
+
+            this.guideNextKeyBind.Value.Activated -= this.GuideNextKeyBind_Activated;
+            this.tickArrivedKeyBind.Value.Activated -= this.TickArrivedKeyBind_Activated;
+            this.toggleScreenArrowKeyBind.Value.Activated -= this.ToggleScreenArrowKeyBind_Activated;
+            this.screenArrowMode.SettingChanged -= this.ScreenArrowMode_SettingChanged;
+            this.screenGuide?.Dispose();
+            this.dependencyInjectionContainer.GuidanceService?.Dispose();
+
             this.cornerIcon?.Dispose();
             this.window?.Dispose();
             this.overviewWindow?.Dispose();
@@ -569,6 +650,7 @@ namespace Quarry
             this.dependencyInjectionContainer.AchievementService?.Dispose();
             this.dependencyInjectionContainer.PersistenceService?.Dispose();
             this.dependencyInjectionContainer.TextureService?.Dispose();
+            (this.dependencyInjectionContainer.ExternalImageService as IDisposable)?.Dispose();
 
             // Last, after every task that reads these tokens has been told to stop.
             this.saveDebounceCts?.Dispose();

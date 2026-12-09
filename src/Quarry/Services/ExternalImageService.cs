@@ -3,16 +3,22 @@ using Blish_HUD.Content;
 using Quarry.Interfaces;
 using Flurl.Http;
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Quarry.Services
 {
-    public class ExternalImageService : IExternalImageService
+    public class ExternalImageService : IExternalImageService, IDisposable
     {
         private readonly GraphicsService graphicsService;
         private readonly Logger logger;
+
+        // One texture per URL for the session: the Inspector and description icons used to download
+        // the same image again on every view and never free the old texture. A failed load is dropped
+        // from here so the next view retries.
+        private readonly ConcurrentDictionary<string, AsyncTexture2D> cache = new ConcurrentDictionary<string, AsyncTexture2D>();
 
         public ExternalImageService(GraphicsService graphicsService, Logger logger)
         {
@@ -21,7 +27,7 @@ namespace Quarry.Services
         }
 
         public AsyncTexture2D GetImage(string imageUrl)
-            => this.GetImageInternal((async () => await this.DownloadWikiContent(imageUrl).GetStreamAsync(), imageUrl));
+            => this.cache.GetOrAdd("direct:" + imageUrl, key => this.GetImageInternal((async () => await this.DownloadWikiContent(imageUrl).GetStreamAsync(), imageUrl), key));
 
         public async Task<string> GetDirectImageLink(string imagePath, CancellationToken cancellationToken = default)
         {
@@ -58,13 +64,25 @@ namespace Quarry.Services
         }
 
         public AsyncTexture2D GetImageFromIndirectLink(string imagePath)
-            => this.GetImageInternal((async () =>
+            => this.cache.GetOrAdd("indirect:" + imagePath, key => this.GetImageInternal((async () =>
             {
                 var link = await this.GetDirectImageLink(imagePath);
                 return string.IsNullOrEmpty(link) ? null : await this.DownloadWikiContent(link).GetStreamAsync();
-            }, imagePath));
+            }, imagePath), key));
 
-        private AsyncTexture2D GetImageInternal((Func<Task<Stream>> GetStream, string Url) getImageStream)
+        public void Dispose()
+        {
+            foreach (var texture in this.cache.Values)
+            {
+                texture.Dispose();
+            }
+
+            this.cache.Clear();
+        }
+
+        private void Forget(string cacheKey) => _ = this.cache.TryRemove(cacheKey, out _);
+
+        private AsyncTexture2D GetImageInternal((Func<Task<Stream>> GetStream, string Url) getImageStream, string cacheKey)
         {
             var texture = new AsyncTexture2D(ContentService.Textures.TransparentPixel);
 
@@ -77,6 +95,7 @@ namespace Quarry.Services
                     if (imageStream is null)
                     {
                         // No direct link could be resolved -- nothing was requested, nothing to decode.
+                        this.Forget(cacheKey);
                         this.graphicsService.QueueMainThreadRender(_ => texture.SwapTexture(ContentService.Textures.Error));
                         return;
                     }
@@ -91,6 +110,8 @@ namespace Quarry.Services
                         catch (Exception ex)
                         {
                             this.logger.Warn(ex, $"Couldn't decode a wiki image; showing the error texture. URL: {getImageStream.Url}");
+                            imageStream.Dispose();
+                            this.Forget(cacheKey);
 
                             this.graphicsService.QueueMainThreadRender(_ => texture.SwapTexture(ContentService.Textures.Error));
                         }
@@ -99,6 +120,7 @@ namespace Quarry.Services
                 catch (Exception ex)
                 {
                     this.logger.Warn(ex, $"Couldn't download a wiki image; showing the error texture. URL: {getImageStream.Url}");
+                    this.Forget(cacheKey);
 
                     this.graphicsService.QueueMainThreadRender(_ => texture.SwapTexture(ContentService.Textures.Error));
                 }

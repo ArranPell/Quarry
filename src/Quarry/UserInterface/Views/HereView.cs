@@ -1,4 +1,4 @@
-using Blish_HUD;
+﻿using Blish_HUD;
 using Blish_HUD.Controls;
 using Blish_HUD.Graphics.UI;
 using Blish_HUD.Settings;
@@ -7,6 +7,7 @@ using Quarry.Models;
 using Quarry.UserInterface.Controls;
 using UiStyle = Quarry.UserInterface.UiStyle;
 using Microsoft.Xna.Framework;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -23,7 +24,7 @@ namespace Quarry.UserInterface.Views
 
         // Phase 34: how many roaming achievements the "While you're here" line names before it
         // falls back to "(+N more)"; the full list is in its tooltip.
-        private const int OpportunisticNamesShown = 5;
+        private const int OpportunisticNamesShown = 3;
 
         // A full-width line: a category name, the "Also on this map" line, the "Anywhere:" header.
         private const int SectionLabelHeight = 24;
@@ -58,6 +59,8 @@ namespace Quarry.UserInterface.Views
         // recomputed on a track/untrack without re-running the candidates lookup.
         private IReadOnlyList<HereCandidate> lastCandidates = System.Array.Empty<HereCandidate>();
         private StandardButton trackTheseButton;
+        private StandardButton targetListButton;
+        private Container buildPanel;
         // Shown in the header for exactly one refresh after a "Track these" click.
         private string pendingTrackFeedback;
 
@@ -122,13 +125,12 @@ namespace Quarry.UserInterface.Views
 
             // ArranPell, 2026-09-13: one click from Here to the Target List, matching the Achievements tab's
             // own shortcut (renamed "Tracked window" -> "Target List" there too, same load-test).
-            var targetListButton = new StandardButton()
+            var targetListButton = this.targetListButton = new StandardButton()
             {
                 Parent = buildPanel,
                 Text = "Target List",
                 Width = 90,
                 Height = 26,
-                Location = new Point(buildPanel.ContentRegion.Width - 229, 2),
             };
 
             targetListButton.Click += (s, e) => this.openTargetList();
@@ -139,7 +141,6 @@ namespace Quarry.UserInterface.Views
                 Text = "Target these",
                 Width = 130,
                 Height = 26,
-                Location = new Point(buildPanel.ContentRegion.Width - 134, 2),
                 Visible = false,
             };
 
@@ -151,9 +152,14 @@ namespace Quarry.UserInterface.Views
                 Text = "Show hidden",
                 Width = 130,
                 Height = 20,
-                Location = new Point(buildPanel.ContentRegion.Width - 360, 6),
                 Visible = false,
             };
+
+            // Header controls are anchored to the right edge, so re-place them whenever the window is
+            // resized (they were placed once and fell off the edge of a narrower window).
+            this.buildPanel = buildPanel;
+            this.LayoutHeader();
+            buildPanel.Resized += this.BuildPanel_Resized;
 
             this.showHiddenCheckbox.CheckedChanged += this.ShowHiddenCheckbox_CheckedChanged;
 
@@ -173,8 +179,24 @@ namespace Quarry.UserInterface.Views
             this.StartLoadCandidates();
         }
 
+        private void BuildPanel_Resized(object sender, ResizedEventArgs e) => this.LayoutHeader();
+
+        private void LayoutHeader()
+        {
+            var width = this.buildPanel.ContentRegion.Width;
+            this.headerLabel.Width = Math.Max(width - HeaderControlsWidth, 100);
+            this.trackTheseButton.Location = new Point(width - 134, 2);
+            this.targetListButton.Location = new Point(width - 229, 2);
+            this.showHiddenCheckbox.Location = new Point(width - 360, 6);
+        }
+
         protected override void Unload()
         {
+            if (this.buildPanel != null)
+            {
+                this.buildPanel.Resized -= this.BuildPanel_Resized;
+            }
+
             this.currentMapService.Changed -= this.CurrentMapService_Changed;
             this.hereExclusionService.Changed -= this.HereExclusionService_Changed;
             this.hereService.CandidatesInvalidated -= this.HereService_CandidatesInvalidated;
@@ -383,6 +405,8 @@ namespace Quarry.UserInterface.Views
             });
         }
 
+        private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
         private bool IsStale(int requestId, int mapIdAtRequest, CancellationToken cancellationToken)
             => cancellationToken.IsCancellationRequested
                 || requestId != this.requestSequence
@@ -397,7 +421,7 @@ namespace Quarry.UserInterface.Views
 
             this.headerLabel.Text = hidden.Count == 0
                 ? "Nothing hidden."
-                : $"Hidden: {hidden.Count} achievement(s), anywhere. Unhide from a card's + menu.";
+                : $"Hidden: {Plural(hidden.Count, "achievement")}, anywhere. Unhide from a card's ⋯ menu.";
 
             foreach (var candidate in hidden)
             {
@@ -429,7 +453,7 @@ namespace Quarry.UserInterface.Views
                 // empty map, and the product rule says say which rather than showing nothing.
                 if (result.FilteredByGuidance > 0)
                 {
-                    this.headerLabel.Text = $"{mapName}: {result.FilteredByGuidance} achievement(s) here, none guided well enough for your filter.";
+                    this.headerLabel.Text = $"{mapName}: {Plural(result.FilteredByGuidance, "achievement")} here, none guided well enough for your filter.";
                 }
                 else
                 {
@@ -441,14 +465,14 @@ namespace Quarry.UserInterface.Views
             else if (!result.CategorySupported)
             {
                 this.headerLabel.Text = result.Partial
-                    ? $"{mapName}: {result.Candidates.Count} guided achievement(s) here (some couldn't be fetched — try again shortly)."
-                    : $"{mapName}: {result.Candidates.Count} guided achievement(s) here.";
+                    ? $"{mapName}: {Plural(result.Candidates.Count, "guided achievement")} here (some couldn't be fetched — try again shortly)."
+                    : $"{mapName}: {Plural(result.Candidates.Count, "guided achievement")} here.";
             }
             else
             {
                 this.headerLabel.Text = result.Partial
-                    ? $"{mapName}: {result.Candidates.Count} achievement(s) close to done (some couldn't be fetched — try again shortly)."
-                    : $"{mapName}: {result.Candidates.Count} achievement(s) close to done.";
+                    ? $"{mapName}: {Plural(result.Candidates.Count, "achievement")} to work on (some couldn't be fetched — try again shortly)."
+                    : $"{mapName}: {Plural(result.Candidates.Count, "achievement")} to work on.";
             }
 
             // Phase 31: say what was withheld rather than just showing less. Per-map, unlike the
@@ -515,11 +539,11 @@ namespace Quarry.UserInterface.Views
         private void RenderOpportunisticLine(IReadOnlyList<HereCandidate> opportunistic)
         {
             var named = opportunistic.Take(OpportunisticNamesShown).Select(c => c.Achievement.Name.Trim()).ToList();
-            var text = $"Also on this map, no route known: {string.Join(", ", named)}";
+            var text = $"Also here, no route: {string.Join(", ", named)}";
 
             if (opportunistic.Count > named.Count)
             {
-                text += $" (+{opportunistic.Count - named.Count} more)";
+                text += $" +{opportunistic.Count - named.Count} more (hover)";
             }
 
             var label = this.CreateSectionLabel(StringUtils.TrimNameToWidth(text, this.flowPanel.ContentRegion.Width - 16));

@@ -41,6 +41,13 @@ namespace Quarry.UserInterface.Controls
         private readonly bool isComplete;
         private readonly (int Current, int Max, string Text, string RemainingText, double Fraction) progress;
         private readonly string placeText;
+        // Nearest remaining objective on this map; its distance and the arrow follow the player live.
+        private readonly RemainingObjective nearestObjective;
+        private readonly string placeName;
+        private int placeMetres = -1;
+        private int placeWidthCache = -1;
+        private string livePlaceText;
+        private string livePlaceText2;
         private readonly bool placeIsBold;
         private readonly string title;
 
@@ -91,13 +98,16 @@ namespace Quarry.UserInterface.Controls
 
             if (nearest.Count == 0)
             {
-                this.placeText = "no route on this map";
+                // Nothing to say rather than "no route on this map" on most cards: the line is kept for
+                // real guidance so the cards that have it stand out.
+                this.placeText = null;
                 this.placeIsBold = false;
             }
             else
             {
                 var top = nearest[0];
                 var distance = $"{top.DistanceMetres:F0} m{(top.GroundDistanceOnly ? " (ground)" : string.Empty)}";
+                this.nearestObjective = top;
 
                 // AreaHint (Phase 29 tier-2) is the only source of an actual sector/area name on a
                 // RemainingObjective -- everything else only carries a distance, not a place. Falling back
@@ -105,6 +115,7 @@ namespace Quarry.UserInterface.Controls
                 // change to thread a world position back out to CurrentMapService's sectors.
                 var place = top.AreaHint ?? top.Name;
 
+                this.placeName = place;
                 this.placeText = $"{place} · {distance}";
                 this.placeIsBold = true;
             }
@@ -189,10 +200,49 @@ namespace Quarry.UserInterface.Controls
                 this.BasicTooltipText = this.hereCardActions.DescribeExclusion(this.achievement.Id);
             }
 
-            // Built eagerly because Control.Menu drives the right-click path; disposed in DisposeControl,
-            // since a ContextMenuStrip reparents itself to SpriteScreen when shown and nothing else cleans
-            // it up (Phase 31).
+            this.hideLabel = new Label
+            {
+                Parent = this,
+                Text = "⋯",
+                Font = UiStyle.SectionFont,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Width = HideGlyphSize + 4,
+                Height = HideGlyphSize + 2,
+                BasicTooltipText = isHidden ? "More: unhide" : "More: target, hide for today, hide for good",
+            };
+
+            UiStyle.ApplyShadow(this.hideLabel, UiStyle.TextSecondary);
+
+            // A left click on "⋯", never a right-click menu (Blish's module guidelines). Rebuilt on every
+            // open so the Target List item reads right after a track/untrack elsewhere.
+            this.hideLabel.Click += (s, e) =>
+            {
+                this.BuildHereMenu(isHidden);
+                this.hereMenu.Show(GameService.Input.Mouse.Position);
+            };
+        }
+
+        private void BuildHereMenu(bool isHidden)
+        {
+            // Disposed here and in DisposeControl, since a ContextMenuStrip reparents itself to
+            // SpriteScreen when shown and nothing else cleans it up (Phase 31).
+            this.hereMenu?.Dispose();
             this.hereMenu = new ContextMenuStrip();
+
+            if (!this.isComplete)
+            {
+                var tracked = this.achievementTrackerService.IsBeingTracked(this.achievement.Id);
+                var target = this.hereMenu.AddMenuItem(tracked ? "Drop from Target List" : "Add to Target List");
+                target.Click += this.AchievementCard_Click;
+            }
+
+            var packBacked = this.guidance.Tier == GuidanceTier.Tagged || this.guidance.Tier == GuidanceTier.Route;
+
+            if (this.huntService.CanPeek && packBacked)
+            {
+                var peek = this.hereMenu.AddMenuItem("Show route in Pathing");
+                peek.Click += (s, e) => this.huntService.Peek(this.achievement.Id);
+            }
 
             if (isHidden)
             {
@@ -209,23 +259,6 @@ namespace Quarry.UserInterface.Controls
                 notInterested.BasicTooltipText = "Hide from Here until you un-hide it.";
                 notInterested.Click += (s, e) => this.hereCardActions.HideIndefinitely(this.achievement.Id);
             }
-
-            this.Menu = this.hereMenu;
-
-            this.hideLabel = new Label
-            {
-                Parent = this,
-                Text = isHidden ? "+" : "x",
-                Font = UiStyle.BodyFont,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Width = HideGlyphSize,
-                Height = HideGlyphSize,
-                BasicTooltipText = isHidden ? "Show this achievement in Here again" : "Hide this from Here (also on right-click)",
-            };
-
-            UiStyle.ApplyShadow(this.hideLabel, UiStyle.Rank);
-
-            this.hideLabel.Click += (s, e) => this.hereMenu.Show(GameService.Input.Mouse.Position);
         }
 
         public override void RecalculateLayout()
@@ -236,7 +269,7 @@ namespace Quarry.UserInterface.Controls
 
             if (this.hideLabel != null)
             {
-                this.hideLabel.Location = new Point(width - Pad - HideGlyphSize, Pad - 2);
+                this.hideLabel.Location = new Point(width - Pad - this.hideLabel.Width + 2, Pad - 3);
             }
 
             if (this.eye != null)
@@ -318,7 +351,7 @@ namespace Quarry.UserInterface.Controls
                 spriteBatch.DrawStringOnCtrl(this, rankText, UiStyle.BodyFont, new Rectangle(textX, Pad, rankWidth, 18), UiStyle.Rank);
             }
 
-            var hideReserve = this.hideLabel != null ? HideGlyphSize + 6 : 0;
+            var hideReserve = this.hideLabel != null ? this.hideLabel.Width + 4 : 0;
             var titleWidth = System.Math.Max(40, bounds.Width - textX - rankWidth - Pad - hideReserve);
             var trimmedTitle = StringUtils.TrimNameToWidth(this.title, titleWidth, UiStyle.TitleFont);
 
@@ -327,7 +360,15 @@ namespace Quarry.UserInterface.Controls
             // Place row.
             var placeColor = this.placeIsBold ? UiStyle.TextSecondary : UiStyle.Rank;
             var placeWidth = bounds.Width - textX - Pad;
-            DrawShadowed(spriteBatch, this.placeText, UiStyle.BodyFont, new Rectangle(textX, Pad + 20, placeWidth, 18), placeColor);
+
+            if (this.nearestObjective != null)
+            {
+                this.PaintLivePlace(spriteBatch, textX, placeWidth, placeColor);
+            }
+            else
+            {
+                DrawShadowed(spriteBatch, this.placeText, UiStyle.BodyFont, new Rectangle(textX, Pad + 20, placeWidth, 18), placeColor);
+            }
 
             // Numerals / Complete, bottom-left.
             var numeralY = bounds.Height - Pad - 18;
@@ -338,9 +379,19 @@ namespace Quarry.UserInterface.Controls
             }
             else
             {
-                var numeralColor = this.progress.Fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary;
                 var numeralText = this.progress.Text ?? string.Empty;
-                DrawShadowed(spriteBatch, numeralText, UiStyle.NumeralFont, new Rectangle(textX, numeralY, 70, 20), numeralColor);
+
+                if (this.progress.Max <= 0)
+                {
+                    // "Not started" is a state, not a number: body size and muted, so it doesn't compete
+                    // with real progress on the cards beside it.
+                    DrawShadowed(spriteBatch, numeralText, UiStyle.BodyFont, new Rectangle(textX, numeralY + 2, 140, 18), UiStyle.Rank);
+                }
+                else
+                {
+                    var numeralColor = this.progress.Fraction >= 0.75 ? UiStyle.NearDone : UiStyle.TextPrimary;
+                    DrawShadowed(spriteBatch, numeralText, UiStyle.NumeralFont, new Rectangle(textX, numeralY, 70, 20), numeralColor);
+                }
 
                 if (this.progress.Max > 0)
                 {
@@ -405,6 +456,68 @@ namespace Quarry.UserInterface.Controls
             var shadowRect = new Rectangle(destRect.X + 1, destRect.Y + 1, destRect.Width, destRect.Height);
             spriteBatch.DrawStringOnCtrl(this, text, font, shadowRect, UiStyle.ShadowColor);
             spriteBatch.DrawStringOnCtrl(this, text, font, destRect, color);
+        }
+
+        // Arrow, then distance first so a long objective name can't push it off the card. The text is
+        // only re-measured when the whole-metre distance or the width changes.
+        private void PaintLivePlace(SpriteBatch spriteBatch, int textX, int placeWidth, Color color)
+        {
+            const int ArrowBox = 14;
+            var objective = this.nearestObjective;
+            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+            var dx = objective.Position.X - player.X;
+            var dy = objective.Position.Y - player.Y;
+            var dz = objective.GroundDistanceOnly ? 0 : objective.Position.Z - player.Z;
+            var metres = (int)System.Math.Round(System.Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)));
+            var textWidth = placeWidth - ArrowBox - 4;
+
+            if (metres != this.placeMetres || textWidth != this.placeWidthCache || this.livePlaceText == null)
+            {
+                this.placeMetres = metres;
+                this.placeWidthCache = textWidth;
+                var text = $"{(objective.GroundDistanceOnly ? "~" : string.Empty)}{metres} m{objective.HeightHint(player)} · {this.placeName}";
+                (this.livePlaceText, this.livePlaceText2) = WrapTwoLines(text, textWidth);
+            }
+
+            var abs = this.AbsoluteBounds;
+            var centre = new Vector2(abs.X + textX + (ArrowBox / 2f), abs.Y + Pad + 20 + 9);
+            BearingArrow.DrawArrow(spriteBatch, centre, (ArrowBox / 2f) - 1f, objective.Position, color * this.AbsoluteOpacity(), 2f);
+            DrawShadowed(spriteBatch, this.livePlaceText, UiStyle.BodyFont, new Rectangle(textX + ArrowBox + 4, Pad + 20, textWidth, 18), color);
+
+            if (this.livePlaceText2 != null)
+            {
+                DrawShadowed(spriteBatch, this.livePlaceText2, UiStyle.BodyFont, new Rectangle(textX + ArrowBox + 4, Pad + 38, textWidth, 18), color);
+            }
+        }
+
+        // The card has room for one more line above the numerals: wrap there on a word break, and
+        // only trim with "…" when even two lines aren't enough.
+        private static (string First, string Second) WrapTwoLines(string text, int width)
+        {
+            var font = UiStyle.BodyFont;
+
+            if (font.MeasureString(text).Width <= width)
+            {
+                return (text, null);
+            }
+
+            var words = text.Split(' ');
+            var first = words[0];
+            var i = 1;
+
+            while (i < words.Length && font.MeasureString(first + " " + words[i]).Width <= width)
+            {
+                first += " " + words[i];
+                i++;
+            }
+
+            if (i >= words.Length)
+            {
+                return (StringUtils.TrimNameToWidth(first, width, font), null);
+            }
+
+            var second = string.Join(" ", words, i, words.Length - i);
+            return (first, StringUtils.TrimNameToWidth(second, width, font));
         }
 
         protected override void DisposeControl()

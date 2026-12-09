@@ -34,6 +34,11 @@ namespace Quarry.UserInterface.Windows
         private const int ContentScrollbarAllowance = 14;
         private const int ImagePreviewHeight = 160;
         private const int ImageExpandedHeight = 320;
+        // The window's height follows its content within these bounds, then the content scrolls.
+        private const int MinFitHeight = 180;
+        private const int MaxFitHeight = 640;
+        private const int MinWindowWidth = 280;
+        private const int MaxWindowWidth = 720;
 
         private static readonly Logger Logger = Logger.GetLogger<InspectorWindow>();
 
@@ -46,13 +51,28 @@ namespace Quarry.UserInterface.Windows
         private readonly IFormattedLabelHtmlService formattedLabelHtmlService;
         private readonly IExternalImageService externalImageService;
         private readonly IAchievementTrackerService achievementTrackerService;
+        private readonly IGuidanceService guidanceService;
+        private int? actionBit;
+        // The guide can change from the Target List or a keybind while this page is open.
+        private StandardButton guideButton;
+        private Func<bool> isGuiding;
         private readonly IInspectorWindowManager manager;
 
         private AchievementTableEntry achievement;
         private int? objectiveIndex;
         private FlowPanel contentPanel;
-        private Label pinLabel;
         private bool isPinned;
+        private Label nextLine;
+        private Panel nextLineRow;
+        private BearingArrow nextLineArrow;
+        private int? nextLineBit;
+        private double nextLineTimer;
+        private double nextLineIdleTimer;
+        private Vector3 nextLinePosition;
+        private bool wasResizing;
+        private bool userSized;
+        // ContentRegion width the content was last laid out for; a drag to a new width rebuilds it.
+        private int builtWidth;
 
         public InspectorWindow(
             ContentsManager contentsManager,
@@ -65,6 +85,7 @@ namespace Quarry.UserInterface.Windows
             IFormattedLabelHtmlService formattedLabelHtmlService,
             IExternalImageService externalImageService,
             IAchievementTrackerService achievementTrackerService,
+            IGuidanceService guidanceService,
             IInspectorWindowManager manager,
             bool isDefault)
         {
@@ -77,10 +98,11 @@ namespace Quarry.UserInterface.Windows
             this.formattedLabelHtmlService = formattedLabelHtmlService;
             this.externalImageService = externalImageService;
             this.achievementTrackerService = achievementTrackerService;
+            this.guidanceService = guidanceService;
             this.manager = manager;
 
             var texture = contentsManager.GetTexture("window_blank.png");
-            this.ConstructWindow(texture, new Rectangle(0, 0, WindowWidth, WindowHeight), new Rectangle(0, 30, WindowWidth, WindowHeight - 30));
+            this.ConstructWindow(texture, new Rectangle(0, 0, WindowWidth, WindowHeight), new Rectangle(0, 30, WindowWidth, WindowHeight - 30 - 16)); // 16px keeps the resize corner clear of the content
 
             // Only the default (unpinned) instance persists a position -- SavesPosition/Id is Blish's own
             // per-window storage (independent of this module's persistanceStorage.json), and every pinned
@@ -97,42 +119,137 @@ namespace Quarry.UserInterface.Windows
             // source) it overran the close button before the name even got interesting -- a fixed label
             // says what the window is instead.
             this.Title = "Inspector";
-
-            // UI-DESIGN calls for this at native size left of the close button, inside the title bar
-            // itself -- WindowBase2 has no such extension point, so it sits at the top-right of the
-            // content area instead. Flagged for ArranPell: same idea, different pixel.
-            this.pinLabel = new Label
-            {
-                Parent = this,
-                Text = "Pin",
-                Font = UiStyle.BodyFont,
-                Width = 40,
-                Height = 16,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Location = new Point(this.ContentRegion.Width - 44, 2),
-                BasicTooltipText = "Freeze this Inspector and open a fresh one on the next click",
-            };
-
-            UiStyle.ApplyShadow(this.pinLabel, UiStyle.TextSecondary);
-
-            this.pinLabel.Click += (s, e) => this.TogglePin();
+            this.CanResize = true;
         }
 
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
-            WindowBodyPainter.PaintBody(spriteBatch, this, this.ContentRegion, showLeftAccent: false);
+            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this), showLeftAccent: false);
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
 
-        private void TogglePin()
+        private void TogglePin(StandardButton button)
         {
             this.isPinned = !this.isPinned;
-            this.pinLabel.Text = this.isPinned ? "Pinned" : "Pin";
-            UiStyle.ApplyShadow(this.pinLabel, this.isPinned ? UiStyle.NearDone : UiStyle.TextSecondary);
+            button.Text = this.isPinned ? "Pinned" : "Pin";
 
             if (this.isPinned)
             {
                 this.manager.NotifyPinned(this);
+            }
+        }
+
+        public override void UpdateContainer(GameTime gameTime)
+        {
+            base.UpdateContainer(gameTime);
+            this.FitHeightToContent();
+            this.TickNextLine(gameTime);
+
+            if (this.guideButton?.Parent != null)
+            {
+                var text = this.isGuiding() ? "Stop guiding" : "Guide me";
+
+                if (this.guideButton.Text != text)
+                {
+                    this.guideButton.Text = text;
+                }
+            }
+        }
+
+        // Same pacing as the Target List: 4Hz while the player moves, every 2s when standing still.
+        private void TickNextLine(GameTime gameTime)
+        {
+            if (this.nextLine is null || !this.Visible)
+            {
+                return;
+            }
+
+            this.nextLineTimer += gameTime.ElapsedGameTime.TotalSeconds;
+            this.nextLineIdleTimer += gameTime.ElapsedGameTime.TotalSeconds;
+
+            if (this.nextLineTimer < 0.25)
+            {
+                return;
+            }
+
+            this.nextLineTimer = 0;
+            var position = GameService.Gw2Mumble.PlayerCharacter.Position;
+
+            if (Vector3.DistanceSquared(position, this.nextLinePosition) < 0.25f && this.nextLineIdleTimer < 2.0)
+            {
+                return;
+            }
+
+            this.nextLinePosition = position;
+            this.nextLineIdleTimer = 0;
+            this.UpdateNextLine();
+        }
+
+        // Sized to what this achievement actually has instead of a fixed 520px, most of it empty for a
+        // short entry.
+        private void FitHeightToContent()
+        {
+            if (this.contentPanel is null || !this.Visible)
+            {
+                return;
+            }
+
+            // A height the user drags to becomes the cap; the window still shrinks to fit below it.
+            if (this.Resizing)
+            {
+                this.wasResizing = true;
+                return;
+            }
+
+            if (this.wasResizing)
+            {
+                this.wasResizing = false;
+                this.userSized = true;
+
+                // Labels wrap at a fixed width, so re-flow once the drag ends rather than every frame.
+                if (this.achievement != null && this.ContentRegion.Width != this.builtWidth)
+                {
+                    this.RebuildContent();
+                }
+            }
+
+            // After a drag the height is the user's.
+            if (this.userSized)
+            {
+                return;
+            }
+
+            var bottom = 0;
+
+            foreach (var child in this.contentPanel.Children)
+            {
+                if (child.Visible)
+                {
+                    bottom = Math.Max(bottom, child.Bottom);
+                }
+            }
+
+            // bottom already includes the panel's top padding; add the bottom padding and the window
+            // frame (read off the window: ContentRegion starts 59px down, not 40).
+            var chrome = this.Size.Y - this.ContentRegion.Height;
+            var target = MathHelper.Clamp(bottom + 12 + chrome, MinFitHeight, MaxFitHeight);
+
+            if (Math.Abs(this.Size.Y - target) > 1)
+            {
+                this.Size = new Point(this.Size.X, target);
+            }
+        }
+
+        protected override Point HandleWindowResize(Point newSize)
+            => new Point(MathHelper.Clamp(newSize.X, MinWindowWidth, MaxWindowWidth), MathHelper.Clamp(newSize.Y, MinFitHeight, 1024));
+
+        protected override void OnResized(ResizedEventArgs e)
+        {
+            base.OnResized(e);
+
+            if (this.contentPanel != null)
+            {
+                this.contentPanel.Size = new Point(this.ContentRegion.Width, this.ContentRegion.Height);
             }
         }
 
@@ -153,6 +270,8 @@ namespace Quarry.UserInterface.Windows
         private void RebuildContent()
         {
             this.contentPanel?.Dispose();
+            this.guideButton = null;
+            this.builtWidth = this.ContentRegion.Width;
 
             this.contentPanel = new FlowPanel
             {
@@ -207,6 +326,7 @@ namespace Quarry.UserInterface.Windows
                 label.Parent = this.contentPanel;
             }
 
+            this.actionBit = null;
             this.BuildNextLine(bitIndex: null);
             this.BuildActions(entryLink: null);
         }
@@ -302,6 +422,7 @@ namespace Quarry.UserInterface.Windows
             };
             _ = this.PopulateHunterNotes(hunterNotesPanel, this.achievement.Id, index, contentWidth);
 
+            this.actionBit = bitIndex;
             this.BuildNextLine(bitIndex);
             this.BuildTickToggle(index, bitIndex);
             this.BuildActions(entry.Link);
@@ -379,7 +500,7 @@ namespace Quarry.UserInterface.Windows
         //
         // A fixed expanded height stretched the image instead of showing it bigger (load-test
         // 2026-09-14) -- Image/ImageSpinner fills exactly the Width/Height given, it doesn't preserve
-        // the source aspect ratio itself. Width is fixed (the Inspector doesn't resize), so the correct
+        // the source aspect ratio itself. Width is fixed until the next rebuild, so the correct
         // expanded height is whatever keeps the *texture's own* aspect ratio at that width; falls back
         // to a fixed height only if the texture hasn't finished loading yet by the time of the click.
         private static void MakeImageExpandable(Control image, AsyncTexture2D texture)
@@ -594,9 +715,11 @@ namespace Quarry.UserInterface.Windows
                     TextColor = state == ChipState.TickedByYou ? UiStyle.ManualDone : UiStyle.TextSecondary,
                 };
 
-                var tooltip = state == ChipState.Confirmed ? "Confirmed by the API"
-                    : state == ChipState.TickedByYou ? "Ticked by you -- right-click to unmark"
-                    : "Not done -- right-click to mark done";
+                var stepName = entries[index].DisplayName?.Trim();
+                var heading = string.IsNullOrEmpty(stepName) ? $"Step {index + 1}" : $"Step {index + 1}: {stepName}";
+                var tooltip = heading + "\n" + (state == ChipState.Confirmed ? "Done (confirmed by the API)"
+                    : state == ChipState.TickedByYou ? "Ticked by you. Click for details; right-click to untick."
+                    : "Not done. Click for details; right-click to tick.");
 
                 chip.BasicTooltipText = tooltip;
                 numberLabel.BasicTooltipText = tooltip;
@@ -675,47 +798,94 @@ namespace Quarry.UserInterface.Windows
             }
         }
 
-        // No bearing arrow: Blish 1.3.0 does expose the avatar's facing vector (GameService.Gw2Mumble.
-        // PlayerCharacter.Forward, confirmed against source), but RemainingObjective/NearestObjectiveService
-        // carry only a distance, not a world position to compute a bearing from -- adding one is a
-        // NearestObjectiveService change, and Batch F rules those out. Distance alone still works.
+        // Built whenever the achievement has mapped objectives anywhere, hidden while none is on this
+        // map; UpdateNextLine keeps the distance live as the player moves (and shows the line on arrival).
         private void BuildNextLine(int? bitIndex)
         {
+            this.nextLine = null;
+            this.nextLineRow = null;
+
             if (this.achievementService.PlayerAchievements is null || !this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
             {
                 return;
             }
 
-            var mapId = this.currentMapService.MapId;
-            var player = GameService.Gw2Mumble.PlayerCharacter.Position;
-            var nearest = this.nearestObjectiveService.GetRemaining(this.achievement.Id, mapId, player);
+            var width = this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance;
+
+            this.nextLineRow = new Panel
+            {
+                Parent = this.contentPanel,
+                Width = width,
+                HeightSizingMode = SizingMode.AutoSize,
+            };
+
+            this.nextLineArrow = new BearingArrow
+            {
+                Parent = this.nextLineRow,
+                Size = new Point(18, 18),
+                Location = new Point(0, 0),
+            };
+
+            this.nextLine = new Label
+            {
+                Parent = this.nextLineRow,
+                Font = UiStyle.BodyFont,
+                WrapText = true,
+                AutoSizeHeight = true,
+                Location = new Point(24, 0),
+                Width = width - 24,
+            };
+
+            this.nextLineBit = bitIndex;
+            this.UpdateNextLine();
+        }
+
+        private void UpdateNextLine()
+        {
+            var label = this.nextLine;
+
+            if (label is null || this.nextLineRow?.Parent is null)
+            {
+                return;
+            }
 
             // Phase 56 (review item 21): a wiki row the aligner couldn't resolve comes through as -1, which
             // used to match NearestObjectiveService's pooled untagged-route entry (also Bit = -1) and
             // present the route's nearest breadcrumb as this step. Unknown is unknown.
+            var bitIndex = this.nextLineBit;
             var unresolved = bitIndex.HasValue && bitIndex.Value < 0;
+            RemainingObjective target = null;
 
-            RemainingObjective target = unresolved
-                ? null
-                : bitIndex.HasValue
-                    ? nearest.FirstOrDefault(o => o.Bit == bitIndex.Value)
-                    : nearest.FirstOrDefault();
-
-            var contentWidth = (this.contentPanel.ContentRegion.Width - ContentScrollbarAllowance);
-
-            var text = unresolved
-                ? "step not identified — this wiki row couldn't be matched to an API step"
-                : target is null ? "no route on this map" : $"{target.Name} · {target.DistanceMetres:F0} m{(target.GroundDistanceOnly ? " (ground)" : string.Empty)}";
-
-            var label = new Label
+            if (!unresolved)
             {
-                Parent = this.contentPanel,
-                Text = text,
-                Font = UiStyle.BodyFont,
-                WrapText = true,
-                AutoSizeHeight = true,
-                Width = contentWidth,
-            };
+                var player = GameService.Gw2Mumble.PlayerCharacter.Position;
+                var nearest = this.nearestObjectiveService.GetRemaining(this.achievement.Id, this.currentMapService.MapId, player);
+                target = bitIndex.HasValue ? nearest.FirstOrDefault(o => o.Bit == bitIndex.Value) : nearest.FirstOrDefault();
+            }
+
+            // Nothing nearby is the usual case on most maps; a line saying so is noise.
+            var show = unresolved || target != null;
+
+            if (this.nextLineRow.Visible != show)
+            {
+                this.nextLineRow.Visible = show;
+                // Re-flow so the rows below move to make room (or close the gap).
+                this.contentPanel.RecalculateLayout();
+            }
+
+            if (!show)
+            {
+                return;
+            }
+
+            var here = GameService.Gw2Mumble.PlayerCharacter.Position;
+            this.nextLineArrow.Target = target?.Position;
+            this.nextLineArrow.Visible = target != null;
+            label.Location = new Point(target != null ? 24 : 0, 0);
+
+            label.Text = unresolved
+                ? "step not identified — this wiki row couldn't be matched to an API step"
+                : $"{(target.GroundDistanceOnly ? "~" : string.Empty)}{target.DistanceMetres:F0} m{target.HeightHint(here)} · {target.Name}";
 
             UiStyle.ApplyShadow(label, target is null ? UiStyle.Rank : UiStyle.TextPrimary);
         }
@@ -775,7 +945,13 @@ namespace Quarry.UserInterface.Windows
                 peekButton.Click += (s, e) => this.huntService.Peek(this.achievement.Id);
             }
 
-            if (this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
+            // Only when there is a waypoint to copy right now -- a button that answers "none known" was
+            // a dead end.
+            var waypointNow = this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id)
+                ? this.nearestObjectiveService.NearestWaypoint(this.achievement.Id, this.currentMapService.MapId, GameService.Gw2Mumble.PlayerCharacter.Position)
+                : null;
+
+            if (waypointNow != null)
             {
                 var copyWaypointButton = new StandardButton
                 {
@@ -783,6 +959,7 @@ namespace Quarry.UserInterface.Windows
                     Text = "Copy waypoint",
                     Width = 110,
                     Height = 26,
+                    BasicTooltipText = waypointNow.Describe(),
                 };
 
                 copyWaypointButton.Click += (s, e) =>
@@ -802,6 +979,42 @@ namespace Quarry.UserInterface.Windows
                 };
             }
 
+            // Points the Target List strip and the on-screen arrow at this achievement (or this step);
+            // when the step is done the guide moves on to the achievement's next nearest one.
+            if (this.nearestObjectiveService.HasAnyObjectives(this.achievement.Id))
+            {
+                var achievementId = this.achievement.Id;
+                var bit = this.actionBit;
+                bool IsGuiding() => this.guidanceService.FocusAchievementId == achievementId
+                    && (!bit.HasValue || this.guidanceService.FocusBit == bit);
+
+                var guideButton = new StandardButton
+                {
+                    Parent = actionsPanel,
+                    Text = IsGuiding() ? "Stop guiding" : "Guide me",
+                    Width = 100,
+                    Height = 26,
+                    BasicTooltipText = bit.HasValue
+                        ? "Point the Target List and on-screen arrow at this step"
+                        : "Point the Target List and on-screen arrow at this achievement's nearest step",
+                };
+
+                guideButton.Click += (s, e) =>
+                {
+                    if (IsGuiding())
+                    {
+                        this.guidanceService.ClearFocus();
+                    }
+                    else
+                    {
+                        this.guidanceService.Focus(achievementId, bit);
+                    }
+                };
+
+                this.guideButton = guideButton;
+                this.isGuiding = IsGuiding;
+            }
+
             var wikiLink = entryLink ?? this.achievement.Link;
 
             if (!string.IsNullOrEmpty(wikiLink))
@@ -816,6 +1029,17 @@ namespace Quarry.UserInterface.Windows
 
                 wikiButton.Click += (s, e) => _ = System.Diagnostics.Process.Start("https://wiki.guildwars2.com" + wikiLink);
             }
+
+            var pinButton = new StandardButton
+            {
+                Parent = actionsPanel,
+                Text = this.isPinned ? "Pinned" : "Pin",
+                Width = 70,
+                Height = 26,
+                BasicTooltipText = "Keep this Inspector open; the next click opens a new one",
+            };
+
+            pinButton.Click += (s, e) => this.TogglePin(pinButton);
         }
     }
 }

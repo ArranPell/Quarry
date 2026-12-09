@@ -25,6 +25,8 @@ namespace Quarry.Services
         private CancellationTokenSource autoSaveCancellationTokenSource;
         private DateTime? lastKnownFileWriteTimeUtc;
         private readonly Blish_HUD.Settings.SettingEntry<bool> autoSaveSetting;
+        // The delayed save, the autosave and Unload can all call Save at once; one writer at a time.
+        private readonly object saveSync = new object();
 
         public event Action AutoSave;
 
@@ -119,6 +121,14 @@ namespace Quarry.Services
 
         public void Save(int achievementTrackWindowLocationX, int achievementTrackWindowLocationY, bool showTrackWindow, int trackWindowCompactWidth, int trackWindowCompactHeight, int overviewWindowWidth = -1, int overviewWindowHeight = -1)
         {
+            lock (this.saveSync)
+            {
+                this.SaveLocked(achievementTrackWindowLocationX, achievementTrackWindowLocationY, showTrackWindow, trackWindowCompactWidth, trackWindowCompactHeight, overviewWindowWidth, overviewWindowHeight);
+            }
+        }
+
+        private void SaveLocked(int achievementTrackWindowLocationX, int achievementTrackWindowLocationY, bool showTrackWindow, int trackWindowCompactWidth, int trackWindowCompactHeight, int overviewWindowWidth, int overviewWindowHeight)
+        {
             var file = this.GetSaveFilePath();
 
             if (System.IO.File.Exists(file) && this.lastKnownFileWriteTimeUtc.HasValue &&
@@ -171,7 +181,20 @@ namespace Quarry.Services
 
                 _ = System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
 
-                System.IO.File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(storage));
+                // Written beside the real file and swapped in, so a crash mid-write leaves the old file
+                // intact instead of half a JSON document.
+                var tempFile = file + ".tmp";
+                System.IO.File.WriteAllText(tempFile, System.Text.Json.JsonSerializer.Serialize(storage));
+
+                if (System.IO.File.Exists(file))
+                {
+                    System.IO.File.Replace(tempFile, file, null);
+                }
+                else
+                {
+                    System.IO.File.Move(tempFile, file);
+                }
+
                 this.storage = storage;
                 this.lastKnownFileWriteTimeUtc = System.IO.File.GetLastWriteTimeUtc(file);
             }
@@ -221,20 +244,27 @@ namespace Quarry.Services
                 // Merge, don't replace: add anything newly tracked in the file, but never untrack
                 // something the live session already has tracked just because the file doesn't
                 // (yet) have it too -- e.g. it was tracked in Blish after the file was last written.
-                var mergedCount = 0;
-                foreach (var achievementId in this.storage.TrackedAchievements)
+                // On the game thread: Save calls this from the autosave/debounce threads, and the
+                // tracked list is read there several times a second (Target List, guide).
+                var fromDisk = this.storage.TrackedAchievements.ToList();
+
+                GameService.Overlay.QueueMainThreadUpdate(gameTime =>
                 {
-                    if (this.achievementService.Achievements != null && !this.achievementService.Achievements.Any(x => x.Id == achievementId))
+                    var mergedCount = 0;
+                    foreach (var achievementId in fromDisk)
                     {
-                        this.logger.Warn($"{SAVE_FILE_NAME}: rejecting tracked id {achievementId} -- not found in wiki achievement data.");
-                        continue;
+                        if (this.achievementService.Achievements != null && !this.achievementService.AchievementsById.ContainsKey(achievementId))
+                        {
+                            this.logger.Warn($"{SAVE_FILE_NAME}: rejecting tracked id {achievementId} -- not found in wiki achievement data.");
+                            continue;
+                        }
+
+                        _ = this.achievementTrackerService.TrackAchievement(achievementId);
+                        mergedCount++;
                     }
 
-                    _ = this.achievementTrackerService.TrackAchievement(achievementId);
-                    mergedCount++;
-                }
-
-                this.logger.Info($"Reloaded {SAVE_FILE_NAME}: merged {mergedCount} tracked achievement(s) from disk.");
+                    this.logger.Info($"Reloaded {SAVE_FILE_NAME}: merged {mergedCount} tracked achievement(s) from disk.");
+                });
             }
             catch (Exception ex)
             {

@@ -30,5 +30,21 @@
         // metre count is real but the target is an area, not a point, so the tooltip has to say that
         // rather than let a precise-looking number imply precision it hasn't got.
         public string AreaHint { get; set; }
+
+        // Where it is, in Blish world space (X east, Y north, Z up). Z is meaningless when
+        // GroundDistanceOnly is set. Drives the direction arrow.
+        public Microsoft.Xna.Framework.Vector3 Position { get; set; }
+
+        // " · 12 m up" / " · 8 m down" when the height is known and differs enough to matter.
+        public string HeightHint(Microsoft.Xna.Framework.Vector3 player)
+        {
+            if (this.GroundDistanceOnly)
+            {
+                return string.Empty;
+            }
+
+            var dz = this.Position.Z - player.Z;
+            return System.Math.Abs(dz) < 5 ? string.Empty : $" · {System.Math.Abs(dz):F0} m {(dz > 0 ? "up" : "down")}";
+        }
     }
 }
