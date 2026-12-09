@@ -133,7 +133,7 @@ namespace Quarry.Services
                 .ToList();
 
             var cacheFilePath = this.GetCacheFilePath();
-            var cached = await this.TryLoadCacheAsync(cacheFilePath, cancellationToken);
+            var cached = this.TryLoadCache(cacheFilePath);
 
             // The unpacked-dev-pack case (loose category/POI XML directly under the markers folder) has
             // no single file/mtime to key a cache on, so it isn't covered by PacksMatch below -- it's
@@ -170,7 +170,7 @@ namespace Quarry.Services
                 var tempPath = cacheFilePath + ".tmp";
                 using (var stream = File.Create(tempPath))
                 {
-                    await JsonSerializer.SerializeAsync(stream, cacheFile, cancellationToken: cancellationToken);
+                    JsonSerializer.Serialize(stream, cacheFile);
                 }
 
                 File.Copy(tempPath, cacheFilePath, overwrite: true);
@@ -502,7 +502,7 @@ namespace Quarry.Services
 
         // Streamed for the same reason as the write. DeserializeAsync, not the synchronous Stream
         // overload, which deadlocked on this kind of background-thread path (see HereService).
-        private async Task<MarkerPackIndexCacheFile> TryLoadCacheAsync(string cacheFilePath, CancellationToken cancellationToken)
+        private MarkerPackIndexCacheFile TryLoadCache(string cacheFilePath)
         {
             if (!File.Exists(cacheFilePath))
             {
@@ -513,7 +513,7 @@ namespace Quarry.Services
             {
                 using (var stream = File.OpenRead(cacheFilePath))
                 {
-                    var cache = await JsonSerializer.DeserializeAsync<MarkerPackIndexCacheFile>(stream, cancellationToken: cancellationToken);
+                    var cache = JsonSerializer.Deserialize<MarkerPackIndexCacheFile>(stream);
                     return cache?.Schema == CacheSchema ? cache : null;
                 }
             }
