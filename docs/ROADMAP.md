@@ -479,7 +479,9 @@ The steps, from this repo on `fork` with a clean tree:
    ```
 
    `git rm -rq .` comes first so that files deleted since the last release disappear from the snapshot
-   too. **The public commit message is exactly `Quarry <version>`, with no trailers.** No
+   too. From Linux (a cloud session), run `git config core.autocrlf input` in the public clone first:
+   some private-repo blobs are CRLF and the public ones are LF, and without it every such file shows
+   as rewritten (2.0.6, 2026-09-25). **The public commit message is exactly `Quarry <version>`, with no trailers.** No
    `Co-Authored-By`, no session links. An AI session's default attribution lines put a private session
    URL into public history. 2.0.4's `cbc3bb8` went out with both (2026-09-23). Author it as
    `ArranPell <35847740+ArranPell@users.noreply.github.com>` (DECISIONS 2026-09-20).

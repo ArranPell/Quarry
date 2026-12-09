@@ -30,11 +30,19 @@ to status only on 2026-09-21. The batch summaries it used to repeat are in ROADM
   pre-release so the #5 reporter can confirm it.
 - **2.0.5 (2026-09-23).** 2.0.4 for everyone: version bump only, submitted to SSRD's normal branch,
   because a pre-release version number isn't reused. Public snapshot `7dc575b`.
+- **2.0.6 (2026-09-25).** Batch J: API-only achievements for content newer than the April data (including
+  both newer Visions of Eternity maps), the Here fix for finished multi-map parts, and the lighter corner
+  icon for `ArranPell/Quarry#6`. Public snapshot `e79c206`, for SSRD's normal branch.
+
+## In progress
+
+- **2.0.7 hotfix (2026-12-09), awaiting ArranPell's load-test.** TmfLib 2.2.5 → 3.0.0-preview.1 so Quarry
+  stops blocking Pathing 2.0 from starting (DECISIONS 2026-12-09). Checklist in `docs/handoff.md`. No
+  phase number: one dependency swap, not batch work.
 
 ## What's next
 
-Batch J (Phases 59–61) passed its load-test on 2026-09-24 and is ready to release as 2.0.6 (ROADMAP,
-Releasing); it closes `ArranPell/Quarry#6`. Then: open bugs `ArranPell/Quarry#3` and `#4`. Anything else becomes a phase here when it's
+After 2.0.6: reply to the `ArranPell/Quarry#6` reporter once it's live in the in-game repository (ArranPell closes it). Then: open bugs `ArranPell/Quarry#3` and `#4`. Anything else becomes a phase here when it's
 picked up from BACKLOG or ROADMAP. The next milestone is 2.1, fresh data and polish (ROADMAP,
 settled 2026-09-24); RC4 is now 2.2.
 

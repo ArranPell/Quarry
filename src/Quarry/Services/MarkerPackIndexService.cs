@@ -12,15 +12,20 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using TmfLib;
-using TmfLib.Pathable;
-using TmfLib.Prototype;
-using TmfLib.Reader;
+using TmfLib.Loading;
+using TmfLib.Model;
+using TmfLib.Parsing;
 
 namespace Quarry.Services
 {
     // Phase 15: builds an achievement id -> (maps, objectives, waypoints) table from every installed
     // marker pack, with no reference to Pathing at runtime -- it only reads the same shared markers
-    // folder Pathing watches. Read-only, streaming (TmfLib.Pack), never extracts to disk.
+    // folder Pathing watches. Read-only (TmfLib.Pack over a zip or directory source), never extracts to disk.
+    //
+    // TmfLib 3 (2.0.7): Pathing 2.0 ships TmfLib 3.0.0-preview.1, and Blish loads one copy of an
+    // assembly per process, so whichever module loads first decides which TmfLib everyone gets. Quarry
+    // on 2.2.5 loading first stopped Pathing starting at all. Keep this reference on the exact version
+    // Pathing pins until Blish isolates module dependencies.
     public class MarkerPackIndexService : IMarkerPackIndexService
     {
         private const string CacheFileName = "markerPackIndex.json";
@@ -31,7 +36,9 @@ namespace Quarry.Services
         // (0,0,0), so those caches must be rebuilt, not reused. Schema 3 put each objective's Waypoint on
         // the objective itself; schema 2 fixed Bit = -1 ("no bit") vs 0 (a real bit index). Every bump
         // forces an old cache to rebuild rather than silently keep the wrong shape.
-        private const int CacheSchema = 5;
+        // Schema 6 (2.0.7): TmfLib 3 rewrote the parser and builds category namespaces itself; rebuild
+        // rather than trust namespaces the 2.x parser wrote, since hunt mode hands them to Pathing.
+        private const int CacheSchema = 6;
 
         // A trail is a path, not a point, so "how far away is it" means "how far to the nearest point on
         // it" -- which needs samples along it, not one position. Sample by *distance* rather than by
@@ -89,11 +96,11 @@ namespace Quarry.Services
         // silently do nothing all session with no clue why. Enumerating the markers folder is the real
         // candidate -- one unreadable subdirectory throws UnauthorizedAccessException before any of the
         // per-pack handlers below get a chance.
-        public async Task LoadAsync(CancellationToken cancellationToken = default)
+        public Task LoadAsync(CancellationToken cancellationToken = default)
         {
             try
             {
-                await this.LoadCoreAsync(cancellationToken);
+                this.LoadCore(cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -103,9 +110,13 @@ namespace Quarry.Services
             {
                 this.logger.Warn(ex, "MarkerPackIndexService: indexing failed; hunt routes and nearest-objective distances will be unavailable this session.");
             }
+
+            return Task.CompletedTask;
         }
 
-        private async Task LoadCoreAsync(CancellationToken cancellationToken)
+        // Synchronous since TmfLib 3, which has no async load; the caller already runs this off the
+        // main thread.
+        private void LoadCore(CancellationToken cancellationToken)
         {
             var stopwatch = Stopwatch.StartNew();
             var markersDir = this.directoriesManager.GetFullDirectoryPath(ModuleConstants.MarkerPacksDirectoryName);
@@ -136,16 +147,16 @@ namespace Quarry.Services
             }
 
             var achievementsById = new Dictionary<int, AchievementRoute>();
-            var settings = new PackReaderSettings();
-            settings.VenderPrefixes.Add("bh-");
+            // TmfLib 3's defaults already strip the "bh-" vendor prefix the 2.x settings had to add.
+            var options = new PackLoadOptions();
 
             foreach (var file in packFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await this.IndexPackAsync(() => Pack.FromArchivedMarkerPack(file), Path.GetFileName(file), settings, achievementsById, cancellationToken);
+                this.IndexPack(() => Pack.FromArchive(file, options), Path.GetFileName(file), achievementsById, cancellationToken);
             }
 
-            await this.IndexPackAsync(() => Pack.FromDirectoryMarkerPack(markersDir), $"{markersDir} (unpacked)", settings, achievementsById, cancellationToken, quietIfEmpty: true);
+            this.IndexPack(() => Pack.FromDirectory(markersDir, options), $"{markersDir} (unpacked)", achievementsById, cancellationToken, quietIfEmpty: true);
 
             this.ApplyIndex(achievementsById);
 
@@ -209,9 +220,9 @@ namespace Quarry.Services
         }
 
         // pack is a factory rather than an instance so a directory pack with nothing in it (the normal
-        // case for anyone without an unpacked dev pack) can fail inside Pack.FromDirectoryMarkerPack
-        // itself without that being treated as a load error.
-        private async Task IndexPackAsync(Func<Pack> packFactory, string displayName, PackReaderSettings settings, Dictionary<int, AchievementRoute> achievementsById, CancellationToken cancellationToken, bool quietIfEmpty = false)
+        // case for anyone without an unpacked dev pack) can fail inside Pack.FromDirectory itself
+        // without that being treated as a load error.
+        private void IndexPack(Func<Pack> packFactory, string displayName, Dictionary<int, AchievementRoute> achievementsById, CancellationToken cancellationToken, bool quietIfEmpty = false)
         {
             var stopwatch = Stopwatch.StartNew();
             Pack pack;
@@ -230,15 +241,27 @@ namespace Quarry.Services
                 return;
             }
 
-            IPackCollection collection;
+            MapSlice slice;
 
             try
             {
-                // TmfLib.PackCollection (the concrete IPackCollection it hands back) has no public
-                // constructor -- Pathing's own PackInitiator doesn't call `new PackCollection()` either,
-                // it passes in its own IPackCollection (SharedPackCollection) for LoadAllAsync/LoadMapAsync
-                // to populate. MutablePackCollection below mirrors that shape.
-                collection = await pack.LoadAllAsync(new MutablePackCollection(), settings);
+                // TmfLib 3 doesn't throw on an unreadable pack: LoadIndex records the failure on
+                // pack.State/pack.Error instead, and LoadAll then hands back an empty slice. Index first
+                // so that case still gets its warning line. The CategoryIndex is this pack's own -- the
+                // 2.x MutablePackCollection's job -- since namespaces are all the index keeps from it.
+                pack.LoadIndex();
+
+                if (pack.State != PackState.Indexed)
+                {
+                    if (!quietIfEmpty)
+                    {
+                        this.logger.Warn(pack.Error, $"MarkerPackIndexService: failed to load pack '{displayName}'; skipping it this run. If it's locked by another process (Pathing mid-load), it'll be retried next start.");
+                    }
+
+                    return;
+                }
+
+                slice = pack.LoadAll(CategoryIndex.Build(new[] { (pack, pack.Categories) }), loadTrailData: true);
             }
             catch (Exception ex)
             {
@@ -247,7 +270,9 @@ namespace Quarry.Services
             }
             finally
             {
-                pack.ReleaseLocks();
+                // Dispose, not just ReleaseLocks: the source owns the zip handle, and nothing reads the
+                // pack again after this.
+                pack.Source.Dispose();
             }
 
             var achievementIdsInPack = new HashSet<int>();
@@ -255,14 +280,15 @@ namespace Quarry.Services
             var untaggedCount = 0;
             var trailMapZeroCount = 0;
 
-            foreach (var poi in collection.PointsOfInterest)
+            for (var index = 0; index < slice.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var attributes = poi.GetAggregatedAttributes();
+                var record = slice[index];
+                var attributes = slice.GetAggregatedAttributes(index);
 
                 if (!attributes.TryGetAttribute("achievementid", out var idAttribute) ||
-                    !InvariantParseUtil.TryParseInt(idAttribute.Value, out var achievementId))
+                    !ValueParser.TryParseInt(idAttribute.Value, out var achievementId))
                 {
                     untaggedCount++;
                     continue;
@@ -273,7 +299,7 @@ namespace Quarry.Services
                 var bit = -1;
                 if (attributes.TryGetAttribute("achievementbit", out var bitAttribute))
                 {
-                    _ = InvariantParseUtil.TryParseInt(bitAttribute.Value, out bit);
+                    _ = ValueParser.TryParseInt(bitAttribute.Value, out bit);
                 }
 
                 if (!achievementsById.TryGetValue(achievementId, out var route))
@@ -301,12 +327,12 @@ namespace Quarry.Services
 
                 _ = route.Packs.Add(displayName);
 
-                var categoryNamespace = poi.ParentPathingCategory?.Namespace;
+                var categoryNamespace = record.Category?.Namespace;
                 int added;
 
-                if (poi is Trail trail)
+                if (record.Kind == PathableKind.Trail)
                 {
-                    added = AddTrailObjectives(trail, route, categoryNamespace, bit, objectiveWaypoint, ref trailMapZeroCount);
+                    added = AddTrailObjectives(record.TrailData, record.MapId, route, categoryNamespace, bit, objectiveWaypoint, ref trailMapZeroCount);
                 }
                 else
                 {
@@ -316,25 +342,25 @@ namespace Quarry.Services
 
                     if (attributes.TryGetAttribute("xpos", out var xAttr))
                     {
-                        _ = InvariantParseUtil.TryParseFloat(xAttr.Value, out x);
+                        _ = ValueParser.TryParseFloat(xAttr.Value, out x);
                     }
 
                     if (attributes.TryGetAttribute("ypos", out var yAttr))
                     {
-                        _ = InvariantParseUtil.TryParseFloat(yAttr.Value, out y);
+                        _ = ValueParser.TryParseFloat(yAttr.Value, out y);
                     }
 
                     if (attributes.TryGetAttribute("zpos", out var zAttr))
                     {
-                        _ = InvariantParseUtil.TryParseFloat(zAttr.Value, out z);
+                        _ = ValueParser.TryParseFloat(zAttr.Value, out z);
                     }
 
-                    _ = route.MapIds.Add(poi.MapId);
+                    _ = route.MapIds.Add(record.MapId);
                     route.Objectives.Add(new AchievementObjective
                     {
                         Namespace = categoryNamespace,
                         Bit = bit,
-                        MapId = poi.MapId,
+                        MapId = record.MapId,
                         X = x,
                         Y = y,
                         Z = z,
@@ -362,32 +388,38 @@ namespace Quarry.Services
             this.logger.Info($"Pack index: {displayName} — {achievementIdsInPack.Count} achievements, {objectiveCount} objectives, {stopwatch.ElapsedMilliseconds} ms (untagged POIs: {untaggedCount}, trail MapId=0: {trailMapZeroCount}).");
         }
 
-        // A Trail has no xpos/ypos/zpos attributes at all -- its geometry lives in TrailSections, each
-        // carrying its own MapId and a list of System.Numerics.Vector3 points in the same coordinate
-        // space a marker's xpos/ypos/zpos uses. Before Phase 24 the attribute lookups simply failed for
+        // A trail has no xpos/ypos/zpos attributes at all -- its geometry lives in its .trl data: one map
+        // id from the file header and the points split into sections, as System.Numerics.Vector3 in the
+        // same coordinate space a marker's xpos/ypos/zpos uses (TmfLib swaps the file's y/z on read, as
+        // 2.x did). Before Phase 24 the attribute lookups simply failed for
         // trails and every trail objective was indexed at (0,0,0), so its "distance" was really the
         // player's distance from the map origin -- a number that moves as you walk but has nothing to do
         // with the trail. That is the root cause behind the Auric Basin case the tagged-over-untagged
         // rule was written for: an untagged pack's trail kept winning "nearest" with a made-up
         // distance. Sampling the points (rather than keeping one per objective) is what lets the
         // existing "nearest objective" code answer "how far to this trail" with no changes of its own.
-        private static int AddTrailObjectives(Trail trail, AchievementRoute route, string categoryNamespace, int bit, string waypoint, ref int trailMapZeroCount)
+        private static int AddTrailObjectives(TrailData trailData, int recordMapId, AchievementRoute route, string categoryNamespace, int bit, string waypoint, ref int trailMapZeroCount)
         {
+            if (trailData is null)
+            {
+                return 0;
+            }
+
+            // TmfLib 3 sets the record's map id from the .trl header, so the two only differ when the
+            // header is missing; the header is the one 2.x's per-section MapId came from.
+            var mapId = trailData.MapId > 0 ? trailData.MapId : recordMapId;
+
+            if (mapId <= 0)
+            {
+                trailMapZeroCount++;
+                return 0;
+            }
+
             var added = 0;
 
-            foreach (var section in trail.TrailSections ?? Enumerable.Empty<ITrailSection>())
+            for (var section = 0; section < trailData.SectionCount; section++)
             {
-                // A section's own MapId is the reliable one; Trail.MapId is 0 on plenty of real packs
-                // (which is what the old trailMapZeroCount was counting without acting on).
-                var mapId = section.MapId != 0 ? section.MapId : trail.MapId;
-
-                if (mapId == 0)
-                {
-                    trailMapZeroCount++;
-                    continue;
-                }
-
-                foreach (var point in SampleTrailPoints(section.TrailPoints))
+                foreach (var point in SampleTrailPoints(trailData.GetSection(section).ToArray()))
                 {
                     _ = route.MapIds.Add(mapId);
                     route.Objectives.Add(new AchievementObjective
@@ -468,16 +500,6 @@ namespace Quarry.Services
                 this.logger.Warn(ex, $"MarkerPackIndexService: failed to read {CacheFileName}; rebuilding the index.");
                 return null;
             }
-        }
-
-        // TmfLib.PackCollection's only constructor is internal -- consumers are expected to supply their
-        // own IPackCollection for LoadAllAsync to populate (confirmed against Pathing's own
-        // SharedPackCollection in PackInitiator.cs).
-        private class MutablePackCollection : IPackCollection
-        {
-            public PathingCategory Categories { get; } = new PathingCategory(true);
-
-            public IList<PointOfInterest> PointsOfInterest { get; } = new List<PointOfInterest>();
         }
 
         private static bool PacksMatch(IReadOnlyList<PackCacheEntry> cached, IReadOnlyList<PackCacheEntry> current)

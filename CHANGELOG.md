@@ -2,6 +2,15 @@
 
 Keyed by the `version` in `src/Quarry/manifest.json`. Dates are release dates.
 
+## 2.0.7 — works alongside Pathing 2.0 (2026-12-09)
+
+- **Fixed:** Quarry and Pathing 2.0 or later couldn't run together. Both modules use the TmfLib
+  marker-pack library, Blish HUD loads only one copy of it, and Quarry was bringing the older 2.2.5.
+  If Quarry loaded first, Pathing failed to start; if Pathing loaded first, Quarry's Enable button did
+  nothing ([#7](https://github.com/ArranPell/Quarry/issues/7)). Quarry now uses the same TmfLib
+  as Pathing (3.0.0-preview.1). What Quarry reads from your marker packs is unchanged; its pack index
+  rebuilds once on the first start after updating.
+
 ## 2.0.6 — newer achievements, a Here fix and a lighter icon (2026-09-25)
 
 - **Added:** achievements newer than Quarry's wiki data (22 April 2026) now show up. That's about 730 of
