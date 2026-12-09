@@ -165,13 +165,11 @@ namespace Quarry.Services
                 var cacheFile = new MarkerPackIndexCacheFile { Schema = CacheSchema, Packs = packCacheEntries, AchievementsById = achievementsById };
                 _ = Directory.CreateDirectory(Path.GetDirectoryName(cacheFilePath));
 
-                // Streamed rather than built as one multi-MB string first, and written to a temp name so
-                // a crash mid-write can't leave a truncated cache behind.
+                // Written to a temp name first so a crash mid-write can't leave a truncated cache behind.
+                // UTF-8 bytes rather than a string (half the memory). Not the Stream overloads: the
+                // synchronous ones deadlock inside Blish on this background path (see HereService).
                 var tempPath = cacheFilePath + ".tmp";
-                using (var stream = File.Create(tempPath))
-                {
-                    JsonSerializer.Serialize(stream, cacheFile);
-                }
+                File.WriteAllBytes(tempPath, JsonSerializer.SerializeToUtf8Bytes(cacheFile));
 
                 File.Copy(tempPath, cacheFilePath, overwrite: true);
                 File.Delete(tempPath);
@@ -500,8 +498,6 @@ namespace Quarry.Services
         private string GetCacheFilePath()
             => Path.Combine(this.directoriesManager.GetFullDirectoryPath(ModuleConstants.DataDirectoryName), CacheFileName);
 
-        // Streamed for the same reason as the write. DeserializeAsync, not the synchronous Stream
-        // overload, which deadlocked on this kind of background-thread path (see HereService).
         private MarkerPackIndexCacheFile TryLoadCache(string cacheFilePath)
         {
             if (!File.Exists(cacheFilePath))
@@ -511,11 +507,8 @@ namespace Quarry.Services
 
             try
             {
-                using (var stream = File.OpenRead(cacheFilePath))
-                {
-                    var cache = JsonSerializer.Deserialize<MarkerPackIndexCacheFile>(stream);
-                    return cache?.Schema == CacheSchema ? cache : null;
-                }
+                var cache = JsonSerializer.Deserialize<MarkerPackIndexCacheFile>(File.ReadAllText(cacheFilePath));
+                return cache?.Schema == CacheSchema ? cache : null;
             }
             catch (OperationCanceledException)
             {
