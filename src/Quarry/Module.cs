@@ -4,6 +4,7 @@ using Blish_HUD.Input;
 using Blish_HUD.Modules;
 using Blish_HUD.Modules.Managers;
 using Blish_HUD.Settings;
+using Quarry.Interfaces;
 using Quarry.Models;
 using Quarry.Services;
 using Quarry.UserInterface.Views;
@@ -28,6 +29,7 @@ namespace Quarry
         private AchievementOverviewWindow overviewWindow;
         private AchievementTrackWindow window;
         private CornerIcon cornerIcon;
+        private IEscapeForwardingService escapeForwardingService;
         private bool purposelyHidden;
         private SettingEntry<bool> autoSave;
         private SettingEntry<bool> limitAchievements;
@@ -522,6 +524,7 @@ namespace Quarry
             this.escClosesOverview.SettingChanged += this.EscClose_SettingChanged;
             this.escClosesTargetList.SettingChanged += this.EscClose_SettingChanged;
             this.escClosesInspector.SettingChanged += this.EscClose_SettingChanged;
+            this.escapeForwardingService = new EscapeForwardingService();
             this.toggleTrackWindowKeyBind.Value.Activated += this.ToggleTrackWindowKeyBind_Activated;
 
             if (this.dependencyInjectionContainer.PersistenceService.Get().ShowTrackWindow)
@@ -536,6 +539,7 @@ namespace Quarry
         protected override void Update(GameTime gameTime)
         {
             this.dependencyInjectionContainer?.InspectorWindowManager?.Update();
+            this.escapeForwardingService?.Update();
 
             if (GameService.Gw2Mumble.IsAvailable && this.window != null)
             {
@@ -582,6 +586,7 @@ namespace Quarry
             this.escClosesOverview.SettingChanged -= this.EscClose_SettingChanged;
             this.escClosesTargetList.SettingChanged -= this.EscClose_SettingChanged;
             this.escClosesInspector.SettingChanged -= this.EscClose_SettingChanged;
+            this.escapeForwardingService?.Dispose();
             this.toggleTrackWindowKeyBind.Value.Enabled = false;
             this.toggleTrackWindowKeyBind.Value.Activated -= this.ToggleTrackWindowKeyBind_Activated;
 
