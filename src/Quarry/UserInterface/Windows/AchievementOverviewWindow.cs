@@ -45,7 +45,9 @@ namespace Quarry.UserInterface.Windows
             : base(
                 contentsManager.GetTexture("window_blank.png"),
                 new Rectangle(0, 0, 900, 640),
-                new Rectangle(95, 42, 821, 592))
+                // Content used to end 16px past the window's right edge (clipping the right column and
+                // pushing the header buttons against it) and start 95px in, leaving a dead band beside the tabs.
+                new Rectangle(TabSidebarWidth + 18, 42, 900 - TabSidebarWidth - 18 - 8, 592))
         {
             this.Title = "Quarry";
             this.Emblem = contentsManager.GetTexture("achievement_icon.png");
