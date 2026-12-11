@@ -17,6 +17,8 @@ namespace Quarry.UserInterface.Windows
     {
         // Phase 42: now the resize *clamp*, not a one-time fixed size -- CanResize lets the user go past
         // either bound by hand, but a script/settings-file value can't push the window off a usable size.
+        // WindowBase2's SIDEBAR_WIDTH (46) plus its 3px offset.
+        private const int TabSidebarWidth = 49;
         private static readonly Point MinWindowSize = new Point(900, 680);
         private static readonly Point MaxWindowSize = new Point(1200, 1100);
 
@@ -117,7 +119,7 @@ namespace Quarry.UserInterface.Windows
         // against Blish v1.3.0 source), so this override is safe to add here.
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
-            WindowBodyPainter.PaintBody(spriteBatch, this, this.ContentRegion, showLeftAccent: true);
+            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this, TabSidebarWidth), showLeftAccent: true);
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
     }
