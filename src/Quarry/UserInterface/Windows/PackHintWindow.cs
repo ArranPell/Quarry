@@ -56,6 +56,14 @@ namespace Quarry.UserInterface.Windows
             current.Show();
         }
 
+        // Called from Module.Unload: the static would otherwise keep the window (and its textures) alive
+        // past the module's lifetime.
+        public static void CloseCurrent()
+        {
+            current?.Dispose();
+            current = null;
+        }
+
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
             WindowBodyPainter.PaintBody(spriteBatch, this, this.ContentRegion, showLeftAccent: false);
