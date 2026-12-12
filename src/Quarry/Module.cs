@@ -41,6 +41,12 @@ namespace Quarry
         private SettingEntry<int> hereCap;
         private SettingEntry<KeyBinding> toggleTrackWindowKeyBind;
         private bool suppressNextHereToast = true;
+        // Set by the first SubtokenUpdated, which can land before LoadAsync has built AchievementService.
+        private volatile bool subtokenReceived;
+        // A fully invalid key never gets a subtoken (no "Subtoken updated" at all), so after this long
+        // without one Update marks it received anyway and the status can say NoPermission.
+        private static readonly TimeSpan SubtokenWaitTimeout = TimeSpan.FromSeconds(20);
+        private Stopwatch subtokenWaitStopwatch;
         private static readonly TimeSpan HereToastCooldown = TimeSpan.FromMinutes(10);
         private readonly Dictionary<int, DateTime> lastHereToastByMapId = new Dictionary<int, DateTime>();
         private CancellationTokenSource cts;
@@ -100,8 +106,10 @@ namespace Quarry
             try
             {
                 this.logger.Info("Subtoken updated");
+                this.subtokenReceived = true;
                 if (this.dependencyInjectionContainer?.AchievementService != null)
                 {
+                    this.dependencyInjectionContainer.AchievementService.MarkSubtokenReceived();
                     await this.dependencyInjectionContainer.AchievementService.LoadPlayerAchievements();
                 }
             }
@@ -122,6 +130,15 @@ namespace Quarry
                 await Task.Delay(TimeSpan.FromSeconds(3), token);
                 this.logger.Info($"Startup timing: fixed startup delay took {this.loadStopwatch.ElapsedMilliseconds} ms");
                 await this.dependencyInjectionContainer.InitializeAsync(this.autoSave, this.limitAchievements, this.huntMode, this.hereGuidanceFilter, this.hereCap, token);
+
+                if (this.subtokenReceived)
+                {
+                    this.dependencyInjectionContainer.AchievementService.MarkSubtokenReceived();
+                }
+                else
+                {
+                    this.subtokenWaitStopwatch = Stopwatch.StartNew();
+                }
                 this.dependencyInjectionContainer.AchievementTrackerService.AchievementTracked += this.AchievementTrackerService_AchievementTracked;
                 this.dependencyInjectionContainer.AchievementTrackerService.AchievementTracked += this.DebounceSave;
                 this.dependencyInjectionContainer.AchievementTrackerService.AchievementUntracked += this.DebounceSave;
@@ -497,6 +514,18 @@ namespace Quarry
         protected override void Update(GameTime gameTime)
         {
             this.dependencyInjectionContainer?.InspectorWindowManager?.Update();
+
+            if (this.subtokenWaitStopwatch != null && this.subtokenWaitStopwatch.Elapsed >= SubtokenWaitTimeout)
+            {
+                this.subtokenWaitStopwatch = null;
+
+                if (!this.subtokenReceived)
+                {
+                    this.logger.Info("No API subtoken after 20 s; treating the API key as lacking permissions until one arrives.");
+                }
+
+                this.dependencyInjectionContainer?.AchievementService?.MarkSubtokenReceived();
+            }
 
             if (GameService.Gw2Mumble.IsAvailable && this.window != null)
             {
