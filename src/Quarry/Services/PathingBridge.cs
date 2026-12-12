@@ -21,6 +21,10 @@ namespace Quarry.Services
         private object cachedCategoryStates;
         private MethodInfo getNamespaceInactiveMethod;
         private MethodInfo setInactiveMethod;
+        private FieldInfo evaluatedRootField;
+        private Type findResolvedForType;
+        private MethodInfo findMethod;
+        private bool findIsExtension;
         private bool loggedMissing;
         private bool loggedShapeMismatch;
 
@@ -44,6 +48,74 @@ namespace Quarry.Services
             try
             {
                 inactive = (bool)this.getNamespaceInactiveMethod.Invoke(categoryStates, new object[] { categoryNamespace });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                this.LogShapeMismatchOnce(ex);
+                return false;
+            }
+        }
+
+        // GetNamespaceInactive returns false for a namespace Pathing has never heard of, so it can't tell
+        // "active" from "pack not loaded". Pathing's own lookup is _evaluatedRoot.Find(ns) (null when the
+        // category isn't there); call the same thing. _evaluatedRoot is null until Pathing has evaluated
+        // its categories -- that's "unknown" (false), not "missing".
+        public bool TryHasCategory(string categoryNamespace, out bool exists)
+        {
+            exists = false;
+
+            var categoryStates = this.ResolveCategoryStates();
+            if (categoryStates is null)
+            {
+                return false;
+            }
+
+            try
+            {
+                this.evaluatedRootField = this.evaluatedRootField ?? categoryStates.GetType().GetField("_evaluatedRoot", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                var root = this.evaluatedRootField?.GetValue(categoryStates);
+
+                if (this.evaluatedRootField is null)
+                {
+                    this.LogShapeMismatchOnce(null);
+                    return false;
+                }
+
+                if (root is null)
+                {
+                    return false;
+                }
+
+                var rootType = root.GetType();
+                if (this.findResolvedForType != rootType)
+                {
+                    this.findResolvedForType = rootType;
+                    this.findIsExtension = false;
+                    this.findMethod = rootType.GetMethod("Find", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(string) }, null);
+
+                    if (this.findMethod is null)
+                    {
+                        // Might be an extension method on the category type rather than an instance member.
+                        this.findMethod = rootType.Assembly.GetTypes()
+                            .Where(t => t.IsAbstract && t.IsSealed)
+                            .SelectMany(t => t.GetMethods(BindingFlags.Static | BindingFlags.Public))
+                            .FirstOrDefault(m => m.Name == "Find" && m.GetParameters().Length == 2 && m.GetParameters()[0].ParameterType.IsAssignableFrom(rootType) && m.GetParameters()[1].ParameterType == typeof(string));
+                        this.findIsExtension = this.findMethod != null;
+                    }
+                }
+
+                if (this.findMethod is null)
+                {
+                    this.LogShapeMismatchOnce(null);
+                    return false;
+                }
+
+                var found = this.findIsExtension
+                    ? this.findMethod.Invoke(null, new object[] { root, categoryNamespace })
+                    : this.findMethod.Invoke(root, new object[] { categoryNamespace });
+
+                exists = found != null;
                 return true;
             }
             catch (Exception ex)
