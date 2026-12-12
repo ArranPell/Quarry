@@ -131,6 +131,7 @@ namespace Quarry.UserInterface.Controls
         {
             None,
             ShowPackHint,
+            ShowPathingHint,
             Peek,
         }
 
@@ -173,8 +174,8 @@ namespace Quarry.UserInterface.Controls
                     }
                     else if (status == RouteStatus.PathingUnavailable)
                     {
-                        badgeAction = BadgeAction.None;
-                        this.badgeLabel.BasicTooltipText = baseDescription + "\n\nPathing isn't available, so routes can't be shown in the world.";
+                        badgeAction = BadgeAction.ShowPathingHint;
+                        this.badgeLabel.BasicTooltipText = baseDescription + "\n\nPathing isn't available, so routes can't be shown in the world.\n\nClick for details.";
                     }
                     else if (this.huntService.CanPeek && packBackedCard)
                     {
@@ -197,6 +198,10 @@ namespace Quarry.UserInterface.Controls
                     if (badgeAction == BadgeAction.ShowPackHint)
                     {
                         Windows.PackHintWindow.ShowFor(this.textureService, shownPackName);
+                    }
+                    else if (badgeAction == BadgeAction.ShowPathingHint)
+                    {
+                        Windows.PackHintWindow.ShowPathingUnavailable(this.textureService);
                     }
                     else if (badgeAction == BadgeAction.Peek)
                     {
