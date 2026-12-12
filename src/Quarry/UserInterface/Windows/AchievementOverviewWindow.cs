@@ -19,6 +19,7 @@ namespace Quarry.UserInterface.Windows
         // either bound by hand, but a script/settings-file value can't push the window off a usable size.
         // WindowBase2's SIDEBAR_WIDTH (46) plus its 3px offset.
         private const int TabSidebarWidth = 49;
+        private const int SidebarOverlap = 8;
         private static readonly Point MinWindowSize = new Point(900, 680);
         private static readonly Point MaxWindowSize = new Point(1200, 1100);
 
@@ -121,7 +122,9 @@ namespace Quarry.UserInterface.Windows
         // against Blish v1.3.0 source), so this override is safe to add here.
         public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
         {
-            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this, TabSidebarWidth), showLeftAccent: true);
+            // The body starts a few px under the sidebar (which paints over it afterwards) so no gap shows
+            // between the two, as in Pathing's window; the left accent line would only add a seam there.
+            WindowBodyPainter.PaintBody(spriteBatch, this, WindowBodyPainter.BodyRegion(this, TabSidebarWidth - SidebarOverlap), showLeftAccent: false);
             base.PaintBeforeChildren(spriteBatch, bounds);
         }
     }
