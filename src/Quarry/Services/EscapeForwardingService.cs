@@ -5,7 +5,6 @@ using Microsoft.Xna.Framework.Input;
 using Quarry.Interfaces;
 using Quarry.UserInterface.Windows;
 using System;
-using System.Linq;
 
 namespace Quarry.Services
 {
@@ -56,24 +55,52 @@ namespace Quarry.Services
                 return false;
             }
 
-            var visibleWindows = WindowBase2.GetWindows()
-                .Where(w => w.Visible)
-                .OrderByDescending(WindowBase2.GetZIndex)
-                .ToList();
+            // Runs every frame: single passes, no sorting or list allocation. Ties on z-index resolve to the
+            // first window enumerated, matching the stable OrderByDescending this replaces.
+            IWindow top = null;
+            var topZ = 0;
 
-            if (visibleWindows.Count < 2)
+            foreach (var window in WindowBase2.GetWindows())
+            {
+                if (!window.Visible)
+                {
+                    continue;
+                }
+
+                var z = WindowBase2.GetZIndex(window);
+
+                if (top == null || z > topZ)
+                {
+                    top = window;
+                    topZ = z;
+                }
+            }
+
+            // Nothing to forward unless the topmost window is a Quarry window that ignores Esc. With the
+            // default settings (every Esc toggle on) this always returns here.
+            if (top == null || !IsQuarryWindow(top) || (top.CanClose && top.CanCloseWithEscape))
             {
                 return false;
             }
 
-            var top = visibleWindows[0];
+            var targetZ = 0;
 
-            if (!IsQuarryWindow(top) || (top.CanClose && top.CanCloseWithEscape))
+            foreach (var window in WindowBase2.GetWindows())
             {
-                return false;
+                if (window == top || !window.Visible || !window.CanClose || !window.CanCloseWithEscape)
+                {
+                    continue;
+                }
+
+                var z = WindowBase2.GetZIndex(window);
+
+                if (target == null || z > targetZ)
+                {
+                    target = window;
+                    targetZ = z;
+                }
             }
 
-            target = visibleWindows.Skip(1).FirstOrDefault(w => w.CanClose && w.CanCloseWithEscape);
             return target != null;
         }
 
